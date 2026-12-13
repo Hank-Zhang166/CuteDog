@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.view.*
 import com.cutedog.app.MainActivity
 import com.cutedog.app.PetChatActivity
+import com.cutedog.app.pet.PetPress.Drag
 import com.cutedog.app.pet.animation.AuthoredStepApproval
 import com.cutedog.app.pet.animation.OverlayTravelPolicy
 import com.cutedog.app.reminder.DogReminder
@@ -52,9 +53,9 @@ class OverlayService : Service() {
     private var insetLeft = 0
     private var insetRight = 0
     private var legacyInsets: List<Int>? = null
-    private var floatingX = 0f
     private var seenPosition = .5f
     private var dragging = false
+    private var dragOrigin = PetSpace.Point(0f, 0f)
     private var spaceArea = PetSpace.Box(0f, 0f, 1f, 1f)
     private var obstacles = emptyList<PetSpace.Box>()
     private var route = mutableListOf<PetSpace.Point>()
@@ -260,7 +261,11 @@ class OverlayService : Service() {
         }
         params = WindowManager.LayoutParams(1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT }
+            PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            // Finger tracking and edge snapping already provide the complete path.
+            if (Build.VERSION.SDK_INT >= 34) setCanPlayMoveAnimation(false)
+        }
         configure()
         bubbleScope.launch {
             PetInteractionMenu.chatVisible.collect { visible ->
@@ -275,25 +280,7 @@ class OverlayService : Service() {
         bubbleScope.launch {
             dogReminders.display.collect { updateReminder(it) }
         }
-        pet.onDrag = { dx, dy, finished ->
-            cancelSnap()
-            pet.setAuthoredTravelAllowed(false)
-            dragging = !finished
-            route.clear()
-            val candidate = spaceArea.clamp(PetSpace.Point(position.x + dx, position.y + dy))
-            if (PetSpace.valid(candidate, spaceArea, obstacles) && PetSpace.clearSegment(position, candidate, obstacles)) position = candidate
-            params.x = (position.x - params.width / 2f).toInt()
-            params.y = (position.y - params.height / 2f).toInt()
-            floatingX = params.x.toFloat()
-            if (pet.usesAuthoredFrames) pet.spatialDepth = .88f + .2f * (position.y / max(1, screenHeight))
-            if (!finished) {
-                dismissBubble()
-                safelyUpdate()
-            } else {
-                val reminder = dogReminders.display.value
-                if (reminder == null) snapToEdge() else updateReminder(reminder)
-            }
-        }
+        pet.onDrag = ::dragPet
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
             addAction(PetEvents.MODEL_ACTION)
@@ -302,7 +289,55 @@ class OverlayService : Service() {
         getSharedPreferences("pet", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settingsListener)
         getSystemService(AppOpsManager::class.java).startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, overlayPermissionListener)
     }
+    private fun dragPet(phase: Drag, dx: Float, dy: Float) {
+        if (phase == Drag.PRESS) {
+            cancelSnap()
+            dragOrigin = position
+            return
+        }
+        if (phase != Drag.CANCEL && attached && spaceAvailable && !prefs.locked) {
+            if (!dragging) {
+                dragging = true
+                stepApproval.clear()
+                route.clear()
+                pet.setAuthoredTravelAllowed(false)
+                dismissBubble()
+            }
+            // Use the full screen displacement even on the first MOVE and on UP.
+            // WindowManager batches traversal itself. Do not enqueue a second frame.
+            val target = PetSpace.Point(dragOrigin.x + dx, dragOrigin.y + dy)
+            position = PetSpace.dragTo(position, target, spaceArea, obstacles)
+            val left = (position.x - params.width / 2f).roundToInt()
+            val top = (position.y - params.height / 2f).roundToInt()
+            if (left != params.x || top != params.y) {
+                params.x = left
+                params.y = top
+                safelyUpdate()
+            }
+            if (phase == Drag.MOVE) return
+        }
+        if (!dragging) return
+        dragging = false
+        val reminder = dogReminders.display.value
+        if (phase == Drag.DROP && reminder == null && !prefs.locked && position != dragOrigin) {
+            snapToEdge()
+        } else {
+            updateDepth(depthAtPosition())
+            savePosition()
+            if (reminder != null && attached && pet.isShown) updateReminder(reminder)
+        }
+    }
+
+    private fun depthAtPosition() = .88f + .2f * (position.y / max(1, screenHeight))
+    private fun updateDepth(value: Float) {
+        if (pet.usesAuthoredFrames && pet.spatialDepth != value) {
+            pet.spatialDepth = value
+            pet.invalidate()
+        }
+    }
+
     private fun configure(resetPosition: Boolean = false) {
+        pet.cancelContact()
         dismissInteractionMenu()
         pet.setAuthoredTravelAllowed(false)
         cancelSnap()
@@ -328,7 +363,6 @@ class OverlayService : Service() {
         params.alpha = prefs.opacity
         params.x = ((screenWidth - params.width).coerceAtLeast(0) * xFraction.coerceIn(0f, 1f)).toInt()
         params.y = insetTop + ((screenHeight - insetTop - insetBottom - params.height).coerceAtLeast(0) * yFraction.coerceIn(0f, 1f)).toInt()
-        floatingX = params.x.toFloat()
         val bounds = if (prefs.confinement == "region") prefs.activityRect else android.graphics.RectF(0f, 0f, 1f, 1f)
         val half = params.width / 2f
         spaceArea = PetSpace.Box(max(insetLeft.toFloat(), bounds.left * screenWidth) + half,
@@ -340,7 +374,7 @@ class OverlayService : Service() {
             PetSpace.nearestFree(PetSpace.Point(params.x + half, params.y + half), spaceArea, obstacles) else null
         spaceAvailable = free != null
         free?.let { position = it; params.x = (it.x - half).toInt(); params.y = (it.y - half).toInt() }
-        if (pet.usesAuthoredFrames) pet.spatialDepth = .88f + .2f * (position.y / max(1, screenHeight))
+        updateDepth(depthAtPosition())
         route.clear()
         if (!spaceAvailable) {
             android.widget.Toast.makeText(this, "活动区没有足够空间，请扩大活动区、缩小桌宠或调整禁区。", android.widget.Toast.LENGTH_LONG).show()
@@ -408,21 +442,32 @@ class OverlayService : Service() {
         val start = params.x
         val edge = if (position.x < (spaceArea.left + spaceArea.right) / 2) spaceArea.left else spaceArea.right
         val target = PetSpace.Point(edge, position.y)
-        if (!PetSpace.valid(target, spaceArea, obstacles) || !PetSpace.clearSegment(position, target, obstacles)) { savePosition(); return }
-        val end = (edge - params.width / 2).toInt()
+        val reachable = PetSpace.valid(target, spaceArea, obstacles) && PetSpace.clearSegment(position, target, obstacles)
+        val end = if (reachable) (edge - params.width / 2f).roundToInt() else start
+        // Keep the grabbed coat at a fixed scale until release, then restore perspective.
+        val depth = pet.spatialDepth
+        val finalDepth = if (pet.usesAuthoredFrames) depthAtPosition() else depth
+        if (end == start && depth == finalDepth) { savePosition(); return }
         val began = SystemClock.uptimeMillis()
         val task = object : Runnable {
             override fun run() {
                 if (!attached || dragging || hidden || !pet.isShown || !getSystemService(PowerManager::class.java).isInteractive) { snapTask = null; return }
-                val t = ((SystemClock.uptimeMillis() - began) / 260f).coerceIn(0f, 1f)
-                params.x = (start + (end - start) * (1 - (1 - t).pow(3))).toInt(); floatingX = params.x.toFloat(); position = position.copy(x = params.x + params.width / 2f); safelyUpdate()
-                if (t < 1) main.postDelayed(this, 16) else { snapTask = null; savePosition() }
+                val t = ((SystemClock.uptimeMillis() - began) / 200f).coerceIn(0f, 1f)
+                val blend = 1 - (1 - t).pow(3)
+                updateDepth(depth + (finalDepth - depth) * blend)
+                val left = (start + (end - start) * blend).roundToInt()
+                if (left != params.x) {
+                    params.x = left
+                    position = position.copy(x = left + params.width / 2f)
+                    safelyUpdate()
+                }
+                if (t < 1) pet.postOnAnimation(this) else { snapTask = null; savePosition() }
             }
         }
         snapTask = task
-        main.post(task)
+        pet.postOnAnimation(task)
     }
-    private fun cancelSnap() { snapTask?.let(main::removeCallbacks); snapTask = null }
+    private fun cancelSnap() { snapTask?.let(pet::removeCallbacks); snapTask = null }
     private fun savePosition() {
         prefs.xFraction = params.x.toFloat() / max(1, screenWidth - params.width)
         prefs.yFraction = (params.y - insetTop).toFloat() / max(1, screenHeight - insetTop - insetBottom - params.height)

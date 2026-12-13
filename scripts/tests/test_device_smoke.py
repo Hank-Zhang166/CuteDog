@@ -18,6 +18,16 @@ SPEC.loader.exec_module(smoke)
 
 
 class SmokeBoundaryTests(unittest.TestCase):
+    def test_reminder_labels_support_upgrade_and_current_navigation(self):
+        device = smoke.Device("emulator-5554", Path("."))
+        for tab, label in (("事项", "＋ 新建"), ("备忘录", "新建"), ("日常", "新建")):
+            root = ET.Element("hierarchy")
+            ET.SubElement(root, "node", text="新建会议")
+            page = ET.SubElement(root, "node", text=tab)
+            add = ET.SubElement(root, "node", {"content-desc": label})
+            self.assertIs(device.find(smoke.MEMO_TAB, tree=root), page)
+            self.assertIs(device.find(smoke.MEMO_ADD, tree=root), add)
+
     def test_text_injection_waits_for_each_real_field_commit_before_hiding_ime(self):
         expected = "Preserve this real UI reminder across the signed APK upgrade"
         class Input(smoke.Device):

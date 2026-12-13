@@ -3,6 +3,7 @@ package com.cutedog.app.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -23,6 +25,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
@@ -54,8 +57,9 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
         properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn),
     ) {
         Surface(
-            Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth(),
+            Modifier.padding(horizontal = 16.dp).widthIn(max = 560.dp).fillMaxWidth().creamCard(28.dp),
             shape = RoundedCornerShape(28.dp),
+            color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
         ) {
             Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(24.dp),
@@ -69,6 +73,7 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
                     label = { Text("豆包语音 API Key") },
                     supportingText = { if (hasVoiceKey) Text("已保存。留空沿用。") },
                     modifier = Modifier.fillMaxWidth().testTag("doubao_voice_key"),
+                    shape = RoundedCornerShape(16.dp),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -80,6 +85,7 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
                     label = { Text("豆包搜索 API Key（可选）") },
                     supportingText = { if (hasSearchKey) Text("已保存。留空沿用。") },
                     modifier = Modifier.fillMaxWidth().testTag("doubao_search_key"),
+                    shape = RoundedCornerShape(16.dp),
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
@@ -87,6 +93,7 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
                 )
                 Text("密钥在这台设备上加密保存。", style = MaterialTheme.typography.labelMedium)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                val canSave = !busy && (voiceKey.isNotBlank() || hasVoiceKey)
                 Button(
                     onClick = {
                         if (!busy) {
@@ -112,8 +119,10 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !busy && (voiceKey.isNotBlank() || hasVoiceKey),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).then(if (canSave) Modifier.coffeeButton() else Modifier),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimary),
+                    enabled = canSave,
                 ) { Text(if (busy) "正在保存…" else "保存豆包设置") }
                 if (hasVoiceKey || hasSearchKey) {
                     TextButton(

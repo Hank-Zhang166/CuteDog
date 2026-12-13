@@ -27,7 +27,7 @@ W,H=800,512
 SCENES={'play_ball':146,'treat':120,'nuzzle':69,'paw_lick':72,'groom':81}
 SCENE_POSE={'play_ball':0,'treat':0,'nuzzle':0,'paw_lick':2,'groom':1}
 EVENTS={
- 'play_ball':[(0,'attention'),(8,'track_incoming'),(26,'nose_bats_ball'),(31,'chase'),(49,'ground_bounce'),(61,'plant'),(66,'catch'),(71,'carry'),(89,'offer_ball'),(94,'release'),(111,'paw_roll'),(139,'settle')],
+ 'play_ball':[(0,'attention'),(8,'entry_bounce'),(26,'nose_bats_ball'),(31,'chase'),(49,'ground_bounce'),(61,'plant'),(66,'catch'),(71,'carry'),(89,'offer_ball'),(91,'release'),(108,'landing'),(111,'paw_reach'),(122,'second_bounce'),(130,'last_bounce'),(134,'roll'),(143,'settle')],
  'treat':[(0,'notice_spoon'),(15,'approach'),(23,'first_sniff'),(31,'second_sniff'),(39,'watch_spoon'),(43,'toss'),(46,'takeoff'),(56,'catch'),(65,'landing'),(71,'chew_1'),(80,'chew_2'),(89,'chew_3'),(98,'swallow'),(106,'ask_again')],
  'nuzzle':[(0,'notice_touch'),(11,'approach'),(22,'cheek_touch'),(31,'rub_up'),(43,'rub_back'),(55,'release')],
  'paw_lick':[(0,'rest'),(11,'lower_muzzle'),(19,'lick_1'),(31,'lick_2'),(46,'lick_3'),(57,'rest_chin')],
@@ -177,6 +177,47 @@ def spoon_at(bowl,angle):
     r=math.radians(angle);v=arr([186-328,27-26]);R=np.array([[math.cos(r),-math.sin(r)],[math.sin(r),math.cos(r)]])
     return prop('spoon',arr(bowl)+R@v,angle)
 
+def ball_motion(f,world,roots):
+    # Constant acceleration in world coordinates (24 fps). The camera follows
+    # the dog, never the toy. Each arc only changes velocity at a contact.
+    floor=410.
+    def flight(first,last,p,q):
+        t=f-first;dt=last-first
+        return [p[0]+(q[0]-p[0])*t/dt,
+                p[1]+(q[1]-p[1])*t/dt-.5*1.8*t*(dt-t)]
+    start=roots[0][0]
+    entry=[start+19,floor]
+    hit=minus(world[26]['nose'],-18.6,-2)
+    bounce=[start-30,floor]
+    catch=minus(world[66]['lip'],-8,2)
+    end=roots[90][0]
+    if f<=8:
+        pos=flight(0,8,[start-32,194],entry);ang=8+15*f
+    elif f<=26:
+        pos=flight(8,26,entry,hit);ang=128+7*(f-8)
+    elif f<=49:
+        pos=flight(26,49,hit,bounce);ang=254-17*(f-26)
+    elif f<=66:
+        pos=flight(49,66,bounce,catch);ang=-137-(205/17)*(f-49)
+    elif f<=90:
+        pos=minus(world[f]['lip'],-8,2);ang=-342+6*math.sin(math.pi*between(f,66,94))
+    elif f<=97:
+        # The opening jaws tip the ball forward and down past the chin.
+        x,y=[(100,189),(95,190),(90,193),(84,197),(77,201),(70,207),(64,215)][f-91]
+        pos=[end+x,y];ang=-339.4-.65*(f-90)**2
+    elif f<=108:
+        pos=flight(97,108,[end+64,215],[end+40,floor]);ang=-371.25-9*(f-97)
+    else:
+        # Rebound flights get shorter with energy loss. Surface friction
+        # reduces rolling velocity and ties angular advance to arc length.
+        t=f-108
+        dx=-2.04*t+.006*t*t
+        pos=[end+40+dx,floor]
+        for a,b in ((108,122),(122,130),(130,134)):
+            if a<f<b:pos[1]=flight(a,b,[0,floor],[0,floor])[1]
+        ang=-470.25+math.degrees(dx/18.5)
+    return prop('ball',pos,ang)
+
 def scene_data(name,n,bound,out):
     rootx=248. if name=='play_ball' else (196. if name=='treat' else 146.)
     roots=[[rootx,0.] for i in range(n+1)]
@@ -197,25 +238,7 @@ def scene_data(name,n,bound,out):
     for f in range(n+1):
         beat=next(b for t,b in reversed(EVENTS[name]) if t<=f);props=[]
         if name=='play_ball':
-            hit=minus(world[26]['nose'],-16,-2);caught=minus(world[66]['lip'],-8,2)
-            # Preserve horizontal flight through the first ground impact.
-            bounce=[hit[0]+(caught[0]-hit[0])*(49-26)/(66-26),410]
-            if f<=26:
-                pos=parabola([-23,315],hit,between(f,0,26),102);ang=f*13
-            elif f<=49:
-                pos=parabola(hit,bounce,between(f,26,49),94);ang=338-(f-26)*17
-            elif f<=66:
-                u=between(f,49,66);pos=parabola(bounce,caught,u,50);ang=-53-(f-49)*17
-            elif f<94:
-                pos=minus(world[f]['lip'],-8,2);ang=-342+6*math.sin(math.pi*between(f,66,94))
-            elif f<=111:
-                release=minus(world[94]['lip'],-8,2);paw=world[111]['paw']
-                dest=[paw[0]-19,410];pos=parabola(release,dest,between(f,94,111),50);ang=-342+(f-94)*8
-            else:
-                start=world[111]['paw'][0]-19;u=between(f,111,142)
-                x=start+(-24-start)*(1-(1-u)**1.35)
-                pos=[x,410-3.2*math.sin(math.pi*between(f,111,119))];ang=-206+(x-start)*180/(math.pi*18.5)
-            if -22<pos[0]<W+22:props=[prop('ball',pos,ang)]
+            props=[ball_motion(f,world,roots)]
         elif name=='treat':
             # The owner offers the biscuit twice before flicking it gently off the spoon.
             offered=minus(world[23]['nose'],-19,12)

@@ -177,11 +177,17 @@ class OfflineProfileRegression(unittest.TestCase):
         self.assertTrue(observed['root_cause'].startswith('unknown'))
 
     def test_tab_label_alone_does_not_verify_page_content(self):
-        observed=p.ui_observation(tree(['首页','事项','陪伴','小狗']))
-        self.assertTrue(observed['has_navigation'])
-        self.assertFalse(any(observed['page_markers'].values()))
-        for page, markers in p.PAGE_MARKERS.items():
-            self.assertTrue(p.ui_observation(tree(markers))['page_markers'][page])
+        for tab in ('事项', '备忘录', '日常'):
+            nav = tree(['首页', tab, '陪伴', '小狗'])
+            observed = p.ui_observation(nav)
+            self.assertTrue(observed['has_navigation'])
+            self.assertFalse(any(observed['page_markers'].values()))
+            self.assertIsNotNone(p.Device.find(nav, p.MEMO_TAB))
+        for version in (p.PAGE_MARKERS, p.LEGACY_PAGE_MARKERS):
+            for page, markers in version.items():
+                self.assertTrue(p.ui_observation(tree(markers))['page_markers'][page])
+        self.assertFalse(p.ui_observation(tree(['备忘录','待办']))['page_markers']['reminders'])
+        self.assertFalse(p.ui_observation(tree(['设置']))['page_markers']['companion'])
 
     def test_foreign_window_cannot_supply_app_control_or_page_markers(self):
         foreign=tree(['首页','小狗','把小事记好'],package='com.android.systemui')

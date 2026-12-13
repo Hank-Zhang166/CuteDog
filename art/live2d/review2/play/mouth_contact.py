@@ -106,8 +106,8 @@ def active(name, f):
 
 def control(name, f):
     if name == "play_ball":
-        activation = curve(f, [(61, 0), (64, 1), (95, 1), (99, 0)])
-        bite = curve(f, [(62, 0), (65, 0.24), (68, 1), (90, 1), (93, 0.65), (96, 0)])
+        activation = curve(f, [(61, 0), (64, 1), (95, 1), (98, 0)])
+        bite = curve(f, [(62, 0), (65, 0.24), (68, 1), (90, 1), (93, 0.65), (95, 0)])
         aperture = curve(
             f, [(61, 1), (65, 1.42), (68, 1), (90, 1), (94, 1.46), (98, 1)]
         )
@@ -269,7 +269,7 @@ def stage_contact(name, row, dog, sprite, other_props):
     center = np.array(ob["center"]) - root
     ang = ob["clockwiseDegrees"]
     if name == "play_ball":
-        lock = curve(f, [(61, 0), (65, 0.35), (68, 1), (90, 1), (93, 0.82), (98, 0)])
+        lock = curve(f, [(61, 0), (65, 0.35), (68, 1), (90, 1), (91, 0.86), (93, 0.25), (95, 0)])
         target = np.array([xm, ym])
         center = center * (1 - lock) + target * lock
         # Sample the original toy at the projected grip diameter. The visible

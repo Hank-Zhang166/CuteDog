@@ -12,6 +12,25 @@ object PetSpace {
     }
     fun valid(p: Point, area: Box, obstacles: List<Box>): Boolean = p.x >= area.left && p.x <= area.right && p.y >= area.top && p.y <= area.bottom && obstacles.none { it.contains(p) }
 
+    /** Follow the pointer up to a blocked edge, allowing movement along it but never through it. */
+    fun dragTo(from: Point, target: Point, area: Box, obstacles: List<Box>): Point {
+        val to = area.clamp(target)
+        if (clearSegment(from, to, obstacles)) return to
+        var best = from
+        fun consider(p: Point) {
+            if (valid(p, area, obstacles) && clearSegment(from, p, obstacles) && p.distance(to) < best.distance(to))
+                best = p
+        }
+        for (box in obstacles) {
+            if (!intersects(from, to, box)) continue
+            if (from.x <= box.left) consider(Point(box.left, to.y))
+            if (from.x >= box.right) consider(Point(box.right, to.y))
+            if (from.y <= box.top) consider(Point(to.x, box.top))
+            if (from.y >= box.bottom) consider(Point(to.x, box.bottom))
+        }
+        return best
+    }
+
     fun nearestFree(p: Point, area: Box, obstacles: List<Box>): Point? {
         val bounded = area.clamp(p)
         if (valid(bounded, area, obstacles)) return bounded

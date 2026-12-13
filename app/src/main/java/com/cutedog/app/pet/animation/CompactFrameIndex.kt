@@ -49,6 +49,7 @@ internal object CompactFrameIndex {
         }
         return BitmapFrameLoader(FrameAssetSource { path -> assets.open(frames.getValue(path).path) },
             manifest.width, manifest.height, frameDigests = frames.mapValues { it.value.sha256 },
-            verificationDependencies = dependencies, mirroredPaths = frames.filterValues { it.mirror }.keys)
+            verificationDependencies = dependencies, mirroredPaths = frames.filterValues { it.mirror }.keys,
+            contentAddressed = true)
     }
 }

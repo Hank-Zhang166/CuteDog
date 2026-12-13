@@ -4,12 +4,14 @@ import hashlib
 import json
 import shutil
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageOps
 from foreground_matte import REPAIRED_MATTES, cleaned
+import motion_matte
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[3]
@@ -18,6 +20,33 @@ from clip_integrity import content_sha, state_sha, validate_package
 
 def read(path):
     return json.loads(path.read_text(encoding='utf8'))
+
+def repair_interiors(target, clips, workers):
+    """Read donors from a single frozen generation, then publish all repairs."""
+    tasks = []
+    for name, count in motion_matte.LENGTHS.items():
+        c = clips[name]
+        assert len(c['frames']) == count
+        # Keep stationary holds and the jump/land anchor exactly registered.
+        start = 2 if 'entryStateSha256' in c else 1
+        end = count - int('exitStateSha256' in c)
+        tasks.extend((name, i) for i in range(start, end)
+                     if not (i == 16 and name.startswith('jump')))
+    with tempfile.TemporaryDirectory(dir=target.parent) as stage:
+        out = Path(stage)
+        for name in motion_matte.LENGTHS:
+            (out / name).mkdir()
+        def bake(task):
+            return motion_matte.bake(target, out, task)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(bake, tasks))
+        motion_matte.source.cache_clear()
+        for name, i in tasks:
+            override = out / name / f'{i:05}.webp'
+            if override.exists():
+                dest = target / name / override.name
+                override.replace(dest)
+                clips[name]['frameSha256'][i] = sha(dest)
 
 def dump(path,data):
     path.write_text(json.dumps(data,separators=(',',':'),ensure_ascii=False,allow_nan=False)+'\n',encoding='utf8',newline='\n')
@@ -197,6 +226,7 @@ def main(a):
         return name,c
     with ThreadPoolExecutor(max_workers=a.workers) as pool:
         for name,c in pool.map(build,sources.items()): clips[name]=c
+    repair_interiors(target, clips, a.workers)
     for name,c in clips.items():
         c['transitions']=[other for other,next in clips.items() if c['exitPose']==next['entryPose']]
         if not c['transitions']:raise ValueError('No exit '+name)
@@ -233,11 +263,13 @@ def main(a):
     shutil.copyfile(a.exits/'bridges.json',target/'tail-recoveries.json')
     originsFile=target/'review-provenance.json'
     art=HERE.parent
-    care_inputs=['perform/care-seated-atlas.png','perform/postures.py','perform/scratch_repair.py','perform/scratch-tip-track.json',
+    care_inputs=['perform/skull.py','perform/performance.py','perform/native.py',
+                 'perform/care-seated-atlas.png','perform/postures.py','perform/scratch_repair.py','perform/scratch-tip-track.json',
                  'perform/yawn_native.py','perform/yawn_repair.py','perform/yawn-model/yawn.motion3.json',
                  'perform/editor/Yawn.cmo3','play/groom_author.py','play/scenes.py','play/mobile.py','play/groom-rig/Grooming.cmo3',
                  'play/scenes/groom/groom.motion3.json','play/scenes/groom/scene.json']
     care_inputs.extend(['perform/foreground_actions.py','perform/wave-reference.png',
+                        'integration/motion_matte.py',
                         'integration/foreground_matte.py','foreground.py','emotions/emotions.py','gait/turn.py','gait/locomotion.py',
                         'play/mouth_contact.py','play/muzzle-reference.png','play/ball-approach.json','play/scenes/play_ball/scene.json',
                         'play/scenes/treat/scene.json','play/scenes/treat/treat.motion3.json'])

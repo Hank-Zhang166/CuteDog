@@ -16,7 +16,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.cutedog.app.pet.OverlayService
+import com.cutedog.app.pet.PetPress
 import com.cutedog.app.pet.PetSettings
+import kotlin.math.roundToInt
 
 @Composable
 internal fun GestureSettingsDialog(onDismiss: () -> Unit) {
@@ -39,7 +41,10 @@ internal fun GestureSettingsDialog(onDismiss: () -> Unit) {
                 Row { Text("识别轻抚动作", modifier = Modifier.weight(1f)); Switch(petting, { petting = it }) }
                 Text("长按多久开始拖动", style = MaterialTheme.typography.titleMedium)
                 Text("${hold.toInt()} 毫秒后可以拖动。轻抚时直接移动手指即可。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Slider(hold, { hold = it }, valueRange = 300f..900f, steps = 11, modifier = Modifier.semantics { contentDescription = "长按拖动等待时间" })
+                Slider(hold, { hold = it.roundToInt().toFloat() },
+                    valueRange = PetPress.MIN_HOLD.toFloat()..PetPress.MAX_HOLD.toFloat(),
+                    steps = (PetPress.MAX_HOLD - PetPress.MIN_HOLD) / PetPress.HOLD_STEP - 1,
+                    modifier = Modifier.semantics { contentDescription = "长按拖动等待时间" })
                 HorizontalDivider()
                 Text("默认出现位置", style = MaterialTheme.typography.titleMedium)
                 Text("屏幕横向 · ${(x * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)

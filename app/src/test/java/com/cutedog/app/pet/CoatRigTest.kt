@@ -1,0 +1,176 @@
+package com.cutedog.app.pet
+
+import com.cutedog.app.pet.animation.ClipHeading
+import com.cutedog.app.pet.animation.ClipManifest
+import com.cutedog.app.pet.animation.CoatMotion
+import com.cutedog.app.pet.animation.FrameClip
+import com.cutedog.app.pet.animation.ReleasedArtwork
+import java.io.File
+import kotlin.math.hypot
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Exercise the shipped coat and touch fields in the same 512 px coordinates as the paintings. */
+class CoatRigTest {
+    private companion object {
+        val main = listOf(File("src/main"), File("app/src/main")).first { it.isDirectory }
+        val bytes = File(main, "assets/${ClipManifest.ASSET_PATH}").readBytes()
+        val art = ClipManifest.parse(bytes.toString(Charsets.UTF_8), ReleasedArtwork.REQUIRED_ACTIONS)
+        val motion = CoatMotion(File(main, "res/raw/coat_motion.gz").inputStream(), art, bytes)
+        val fixedFeet = setOf("stand", "breathe", "walk", "trot", "walk_start", "walk_stop",
+            "walk_to_trot", "trot_to_walk")
+        val touches = mapOf(PetPart.HEAD to (144 to 160), PetPart.BODY to (256 to 256),
+            PetPart.PAW to (192 to 400), PetPart.TAIL to (352 to 160))
+    }
+
+    private val regions = PetTouchRegions(File(main, "res/raw/pet_touch_regions.gz").inputStream())
+    private val rig = CoatRig()
+    private val gaze = PointerGaze()
+    private val row = 2 * (gaze.divisions + 1)
+    private val spacing = 512 / gaze.divisions
+
+    private fun pose(clip: FrameClip, frame: Int, fraction: Float, now: Double): FloatArray {
+        rig.update(now)
+        gaze.position(0f, 0f, 512f, clip.heading == ClipHeading.RIGHT)
+        if (rig.canAnimate(clip)) rig.pose(gaze, regions, motion, clip, frame, fraction, 512f)
+        return gaze.vertices
+    }
+
+    private fun vertex(x: Int, y: Int) = y / spacing * row + x / spacing * 2
+
+    // Positive, non-degenerate triangles on both sides of the texture diagonal.
+    private fun checkMesh(points: FloatArray, label: String) {
+        fun area(a: Int, b: Int, c: Int): Float =
+            ((points[b] - points[a]) * (points[c+1] - points[a+1]) -
+                (points[b+1] - points[a+1]) * (points[c] - points[a])) / (spacing * spacing)
+        for (y in 0 until 512 step spacing) for (x in 0 until 512 step spacing) {
+            val i = vertex(x, y)
+            val first = area(i, i + 2, i + row)
+            val second = area(i + row + 2, i + row, i + 2)
+            if (first !in .1f..2.5f || second !in .1f..2.5f)
+                fail("$label at $x,$y has invalid triangle area ratios $first, $second")
+        }
+    }
+
+    @Test fun everyFrameAndItsInbetweensKeepTheSurfaceConnectedAndTheGroundFixed() {
+        val fractions = floatArrayOf(0f, .5f, .99f)
+        for (clip in art.clips.values) {
+            val name = clip.variantOf ?: clip.id
+            var moved = false
+            for (frame in clip.frames.indices) {
+                val untouched = name in setOf("play_ball","chase","turn","turn_to_left","belly_up",
+                    "side_lie","side_to_lie","curl","uncurl","sit","stand_up","lie","lie_to_stand",
+                    "wave","lick_paw","groom","scratch","stretch","yawn","walk","trot","walk_start",
+                    "walk_stop","walk_to_trot","trot_to_walk")
+                assertEquals("${clip.id}:$frame", !untouched, rig.canAnimate(clip))
+                for (fraction in fractions) {
+                    val points = pose(clip, frame, fraction, (frame + fraction).toDouble() / clip.fps)
+                    val label = "${clip.id}:$frame+$fraction"
+                    checkMesh(points, label)
+                    if (!moved) moved = points.indices.any { i ->
+                        val grid = if (i % 2 == 0) i % row / 2 else i / row
+                        kotlin.math.abs(points[i] - grid * spacing) > .1f
+                    }
+                    if (name in fixedFeet) {
+                        // The source already contains the footfalls. Secondary motion must
+                        // add no displacement to the paws in either travel direction.
+                        for (x in 0..512 step spacing) {
+                            val i = vertex(x, 416)
+                            assertEquals(label, x.toFloat(), points[i], .001f)
+                            assertEquals(label, 416f, points[i+1], .001f)
+                        }
+                    }
+                }
+            }
+            assertEquals("Secondary motion in ${clip.id}", rig.canAnimate(clip), moved)
+        }
+    }
+
+    @Test fun shortTapsMoveTheTouchedPartInBothHeadingsAndSettleBackToTheSamePose() {
+        for ((part, at) in touches) {
+            val left = art.clips.getValue("stand")
+            val right = art.clips.getValue("stand_right")
+            fun tap(clip: FrameClip, x: Int, y: Int): FloatArray {
+                val u = x / 512f
+                val v = y / 512f
+                assertEquals(part, regions.at(clip.id, 4, u, v))
+                val before = pose(clip, 4, .5f, .05).copyOf()
+                rig.press(part, u, v, 0.0)
+                rig.release(.03)
+                val after = pose(clip, 4, .5f, .05).copyOf()
+                checkMesh(after, "${clip.id} $part")
+                val i = vertex(x, y)
+                val distance = hypot(after[i] - before[i], after[i+1] - before[i+1])
+                assertTrue("${clip.id} $part moved $distance px", distance > 2f)
+                val settled = pose(clip, 4, .5f, 1.0).copyOf()
+                assertFalse(rig.responding)
+                rig.cancel()
+                assertArrayEquals(settled, pose(clip, 4, .5f, 1.0), .001f)
+                return after
+            }
+            val a = tap(left, at.first, at.second)
+            val b = tap(right, 512 - at.first, at.second)
+            for (y in 0..512 step spacing) for (x in 0..512 step spacing) {
+                val l = vertex(x, y)
+                val r = vertex(512 - x, y)
+                // The same skull and tail pivots reflect exactly.
+                assertEquals(512f - a[l], b[r], .001f)
+                assertEquals(a[l + 1], b[r + 1], .001f)
+            }
+        }
+    }
+
+    @Test fun touchesOnBothProjectedTrianglesResolveToTheirOriginalSurface() {
+        for (id in listOf("stand", "stand_right")) {
+            val clip = art.clips.getValue(id)
+            val right = clip.heading == ClipHeading.RIGHT
+            gaze.reset()
+            gaze.target(if (right) .2f else .8f, .25f)
+            repeat(12) { gaze.step(1f / 24) }
+            for ((part, at) in touches) {
+                val x = if (right) 512 - at.first else at.first
+                val y = at.second
+                rig.press(part, x / 512f, y / 512f, 0.0)
+                val points = pose(clip, 4, .75f, .09)
+                checkMesh(points, "$id $part with gaze")
+                val i = vertex(x, y)
+                for (far in listOf(false, true)) {
+                    val corner = if (far) i + row + 2 else i
+                    fun center(axis: Int) = (points[corner + axis] + points[i + 2 + axis] + points[i + row + axis]) / 3f
+                    val (u, v) = gaze.sourceAt(center(0), center(1), 0f, 0f, 512f)
+                    val offset = spacing * (if (far) 2f else 1f) / 3f
+                    assertEquals(x + offset, u * 512f, .5f)
+                    assertEquals(y + offset, v * 512f, .5f)
+                }
+                rig.cancel()
+            }
+        }
+    }
+
+    @Test fun muzzleEyesAndMouthStayRigidWithSubframesGazeAndPress() {
+        for (id in listOf("stand", "stand_right", "look_left", "look_right", "look_around",
+                "curious", "call", "seek", "tilt", "pet_head", "follow", "nuzzle")) {
+            val clip = art.clips.getValue(id)
+            val mirror = clip.heading == ClipHeading.RIGHT
+            fun feature(x: Int, y: Int) = vertex(if (mirror) 512 - x else x, y)
+            val marks = listOf(feature(64,160), feature(96,176), feature(144,144),
+                feature(128,160), feature(96,208), feature(160,192))
+            gaze.reset()
+            if (rig.projectGaze(clip)) {
+                gaze.target(if (mirror) 0f else 1f, 0f)
+                repeat(20) { gaze.step(1f / 24) }
+            }
+            rig.press(PetPart.HEAD, .28f, .24f, 0.0)
+            for (i in clip.frames.indices) for (f in floatArrayOf(0f,.45f,.98f)) {
+                val points = pose(clip, i, f, .15 + (i+f).toDouble()/clip.fps)
+                checkMesh(points, "$id $i")
+                for (a in marks) for (b in marks) {
+                    val distance = hypot(points[a]-points[b], points[a+1]-points[b+1])
+                    val neutral = spacing * hypot((a%row-b%row)*.5f, (a/row-b/row).toFloat())
+                    assertEquals("$id $i $f: $a to $b", neutral, distance, .001f)
+                }
+            }
+            rig.cancel()
+        }
+    }
+}

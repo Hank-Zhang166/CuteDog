@@ -2,6 +2,8 @@ package com.cutedog.app.pet.animation
 
 import android.content.Context
 import android.graphics.Bitmap
+import com.cutedog.app.R
+import com.cutedog.app.pet.PetTouchRegions
 import java.io.Closeable
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
@@ -25,7 +27,8 @@ data class ClipPlaybackFrame(
  * replacing missing actions with unrelated artwork.
  */
 class FrameClipPlayer(context: Context) : Closeable {
-    private data class Loaded(val manifest: ClipManifest, val loader: BitmapFrameLoader)
+    private data class Loaded(val manifest: ClipManifest, val loader: BitmapFrameLoader,
+        val regions: PetTouchRegions, val motion: CoatMotion?)
     private val loaded = AtomicReference<Loaded?>()
     private val startupError = AtomicReference<String?>()
     private val initWorker = Executors.newSingleThreadExecutor { Thread(it, "CuteDog-clip-manifest").apply { isDaemon = true } }
@@ -42,6 +45,10 @@ class FrameClipPlayer(context: Context) : Closeable {
     private var currentBitmap: Bitmap? = null
     private var snapshot = ClipPlaybackFrame(null, null, 0, true, null)
     val manifest: ClipManifest? get() = loaded.get()?.manifest
+    internal val regions get() = loaded.get()?.regions
+    internal val motion get() = loaded.get()?.motion
+    internal val progress get() = cadence.progress(requiredTickRate)
+    internal var naturalTiming = true
     val currentClip: String? get() = director?.clipId
     val requestedClip: String? get() = director?.requestedClip ?: pendingRequest
     val canonicalClipId: String? get() = director?.canonicalClipId
@@ -66,16 +73,22 @@ class FrameClipPlayer(context: Context) : Closeable {
     }
 
     init {
-        val assets = context.applicationContext.assets
+        val app = context.applicationContext
+        val assets = app.assets
         initWorker.execute {
             try {
                 val bytes = ClipIntegrity.readLimited(assets.open(ClipManifest.ASSET_PATH), ClipIntegrity.MAX_MANIFEST_BYTES)
                 val manifest = ClipManifest.parse(bytes.toString(Charsets.UTF_8), requiredClipIds = ReleasedArtwork.REQUIRED_ACTIONS)
                 PhaseProofVerifier.verify(manifest, FrameAssetSource { assets.open(it) })
+                val regions = PetTouchRegions(app.resources.openRawResource(R.raw.pet_touch_regions))
+                // A different library can still play original samples without its optional geometry.
+                val motion = try {
+                    CoatMotion(app.resources.openRawResource(R.raw.coat_motion), manifest, bytes)
+                } catch (_: IllegalArgumentException) { null }
                 val loader = CompactFrameIndex.openLoader(assets, manifest, bytes)
                 if (memoryPressure) loader.trimMemory()
                 if (closed) loader.close() else {
-                    loaded.set(Loaded(manifest, loader))
+                    loaded.set(Loaded(manifest, loader, regions, motion))
                     if (closed) loaded.getAndSet(null)?.loader?.close()
                     else if (active) loader.prefetch(manifest.clips.getValue(manifest.initialClip).frames.take(8))
                 }
@@ -99,6 +112,14 @@ class FrameClipPlayer(context: Context) : Closeable {
         if (accepted) { authoredTravelDeltaFraction = 0.0; startupError.set(null); if (active) loaded.get()?.loader?.prefetch(control.prefetchPaths()) }
         return accepted
     }
+
+    internal fun prepareTouch() {
+        val control = director ?: return
+        control.prepareTouch()
+        if (active) loaded.get()?.loader?.prefetch(control.prefetchPaths())
+    }
+
+    internal fun finishPreparation() { director?.finishPreparation() }
 
     fun requestHeading(sign: Int): Boolean {
         if (closed || ClipHeading.fromSign(sign) == null) return false
@@ -128,6 +149,7 @@ class FrameClipPlayer(context: Context) : Closeable {
         active = value; cadence.reset()
         authoredTravelDeltaFraction = 0.0
         if (!value) {
+            finishPreparation()
             restoreAfterActiveSeconds = null
             loaded.get()?.loader?.cancelPrefetch()
         } else restoreAfterActiveSeconds = 0.0
@@ -180,10 +202,12 @@ class FrameClipPlayer(context: Context) : Closeable {
             if (elapsed >= 5.0) restoreMemoryBudget() else restoreAfterActiveSeconds = elapsed
         }
         // No frame skipping after a stalled decoder or a long background pause.
-        val fps = resources.manifest.clips.getValue(control.clipId).fps
+        val clip = resources.manifest.clips.getValue(control.clipId)
+        val fps = clip.fps
+        cadence.rate = if (naturalTiming) ActionTiming.rate(clip, control.frameIndex, control.approachingInteraction) else 1.0
         if (snapshot.travelBlocked) {
             // A deliberate spatial pause is not a slow display callback and earns no catch-up time.
-            cadence.reset(); cadence.add(1.0 / fps, fps)
+            cadence.reset(); cadence.add(1.0 / (fps * cadence.rate), fps)
         } else cadence.add(deltaSeconds, fps)
         var waiting = false
         var travelBlocked = false
@@ -206,6 +230,8 @@ class FrameClipPlayer(context: Context) : Closeable {
                     recent.remove(next.path); recent.add(next.path)
                     while (recent.size > 3) recent.removeFirst()
                     currentBitmap = pixels; cadence.consumed(fps)
+                    if (naturalTiming) cadence.rate = ActionTiming.rate(
+                        resources.manifest.clips.getValue(control.clipId), control.frameIndex, control.approachingInteraction)
                     authoredTravelDeltaFraction = travel
                 }
             } else {

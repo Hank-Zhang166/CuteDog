@@ -14,12 +14,60 @@ class ClipDirector(val manifest: ClipManifest) {
         ?: manifest.clips["stand"]?.heading; private set
     private val route = java.util.ArrayDeque<String>()
     private var revision = 0L
+    private var settlingTouch = false
+
+    /** While a second tap is still possible, ease only the idle pose back to its own
+     * neutral seam. Never request a gesture, move, or displace a pending interaction. */
+    internal fun prepareTouch() {
+        if (route.isNotEmpty() || hasReservedTravelSequence || clipId !in neutralHolds) return
+        requestedClip = clipId
+        settlingTouch = true
+        revision++
+    }
+
+    internal fun finishPreparation() {
+        if (settlingTouch) { settlingTouch = false; revision++ }
+    }
+
+    // A phase exit can return to stand:0 even when the requested gesture has no
+    // certified zero-velocity entry of its own. Only shorten a real stationary
+    // hold at that seam. An isolated matching frame mid-cycle is not a hold.
+    private data class NeutralHold(val firstMoving: Int, val lastMoving: Int)
+    private val neutralHolds = buildMap {
+        for (clip in manifest.clips.values) {
+            val exits = manifest.phaseExits(clip.id)
+            // Manifest validation guarantees a loop with zero travel and a fixed heading.
+            if (exits.isEmpty() || clip.entryStateSha256 == null || clip.entryStateSha256 != clip.exitStateSha256) continue
+            val frames = clip.frameSha256
+            val neutral = frames.first()
+            if (frames[1] != neutral || frames.last() != neutral) continue
+            if (exits.any { it.terminalProof?.sha256 != neutral || it.exitStateSha256 != clip.entryStateSha256 }) continue
+            put(clip.id, NeutralHold(frames.indexOfFirst { it != neutral }, frames.indexOfLast { it != neutral }))
+        }
+    }
+
+    private fun atNeutralHold(clip: FrameClip, index: Int, target: String): Boolean {
+        val hold = neutralHolds[clip.id] ?: return false
+        if (index in hold.firstMoving..hold.lastMoving) return false
+        val next = manifest.clips.getValue(target)
+        return clip.frameSha256[index] == next.frameSha256.first() &&
+            (next.entryStateSha256 == null || next.entryStateSha256 == clip.exitStateSha256)
+    }
+
     var rejectedTravelTarget: String? = null; private set
     /** Includes an already-entered zero-travel startup; it is not permission for a new route. */
     var hasReservedTravelSequence: Boolean = false; private set
     val current: ClipFrame get() = ref(clipId, frameIndex)
     val queuedClips: List<String> get() = route.toList()
     val canonicalClipId: String get() = manifest.canonicalClipId(clipId)!!
+    /** A user-facing gesture still ahead on this route, excluding its automatic return trip. */
+    val approachingInteraction: Boolean get() {
+        if (route.peekLast() != requestedClip || clipId == requestedClip) return false
+        val target = manifest.clips.getValue(requestedClip)
+        val name = target.variantOf ?: target.id
+        return name in TOUCH_RESPONSES && !target.travelEnabled &&
+            (!target.loop || name == "tail_wag") && target.entryPose == target.exitPose
+    }
     /** A bridge never reports its destination heading before its genuine final pose is reached. */
     val travelHeading: Int get() = manifest.clips.getValue(clipId).let { clip ->
         if (manifest.travelReady(clip.id) && clip.heading == clip.exitHeading)
@@ -29,13 +77,15 @@ class ClipDirector(val manifest: ClipManifest) {
     val stoppingTravelFraction: Double? get() = manifest.stoppingTravelFraction(clipId, frameIndex)
     val maximumStepFraction: Double get() = manifest.clips.getValue(clipId).projectedTravel.maxOrNull() ?: 0.0
     val canInterrupt: Boolean get() = manifest.clips.getValue(clipId).let {
-        frameIndex == it.frames.lastIndex || (it.interrupt == ClipInterrupt.IMMEDIATE && frameIndex in it.safeExitFrames)
+        frameIndex == it.frames.lastIndex || (it.interrupt == ClipInterrupt.IMMEDIATE && frameIndex in it.safeExitFrames) ||
+            (route.isNotEmpty() && atNeutralHold(it, frameIndex, route.first))
     }
 
     fun request(target: String): Boolean {
         val name = manifest.requestableName(target) ?: return false
         val actual = manifest.resolveClip(name, requestedHeading) ?: return false
         val path = manifest.route(clipId, actual) ?: return false
+        finishPreparation()
         route.clear(); route.addAll(path); requestedClip = actual
         revision++
         // Exact variant requests also carry an explicit direction; ordinary interactions retain
@@ -53,6 +103,7 @@ class ClipDirector(val manifest: ClipManifest) {
         val canonical = manifest.canonicalClipId(requestedClip)!!
         val actual = manifest.resolveClip(canonical, heading)?.takeIf { manifest.clips.getValue(it).heading == heading } ?: idle
         val path = manifest.route(clipId, actual) ?: return false
+        finishPreparation()
         route.clear(); route.addAll(path); requestedClip = actual; requestedHeading = heading
         revision++
         releaseCancelledStaticReservation()
@@ -60,6 +111,7 @@ class ClipDirector(val manifest: ClipManifest) {
     }
 
     fun requestStop(): Boolean {
+        finishPreparation()
         if (isSafeStandingClip()) hasReservedTravelSequence = false
         val heading = manifest.clips.getValue(clipId).exitHeading
         if (heading == null) {
@@ -170,20 +222,26 @@ class ClipDirector(val manifest: ClipManifest) {
 
     /** The currently displayed anchor is already past; only a strictly future source interval may branch. */
     fun upcomingPhaseBridge(): FrameClip? {
-        if (route.isEmpty()) return null
+        if ((!settlingTouch && route.isEmpty()) || canInterrupt) return null
         val source = manifest.clips.getValue(clipId)
-        if (source.phaseEntry != null) return null
+        val exits = manifest.phaseExits(clipId)
+        if (exits.isEmpty()) return null
         val ordinaryTime = (source.frames.size - frameIndex).toDouble() / source.fps + routeTimeBeforeGoal(route.toList())
-        return manifest.phaseExits(clipId).firstOrNull { bridge ->
+        return exits.firstOrNull { bridge ->
             val anchor = bridge.phaseEntry!!.atFrame
+            if (anchor <= frameIndex) return@firstOrNull false
             val after = manifest.route(bridge.id, requestedClip)
-            anchor > frameIndex && after != null &&
+            after != null &&
                 (anchor - frameIndex).toDouble() / source.fps + bridge.frames.size.toDouble() / bridge.fps + routeTimeBeforeGoal(after) < ordinaryTime - 1e-9
         }
     }
 
-    private fun routeTimeBeforeGoal(path: List<String>): Double = path.dropLast(1).sumOf {
-        manifest.clips.getValue(it).let { part -> part.frames.size.toDouble() / part.fps }
+    private fun routeTimeBeforeGoal(path: List<String>): Double = (0 until path.lastIndex).sumOf { i ->
+        val part = manifest.clips.getValue(path[i])
+        // Count the actual neutral entry interval. The bridge still finishes every frame,
+        // and the next gesture is only reached through the existing stand -> gesture edge.
+        val intervals = if (atNeutralHold(part, 0, path[i + 1])) 1 else part.frames.size
+        intervals.toDouble() / part.fps
     }
 
     /** Readiness is a cache-only query. A late bridge never displaces a later, different source phase. */
@@ -206,14 +264,14 @@ class ClipDirector(val manifest: ClipManifest) {
         validate(plan)
         if (plan.phaseBridge == null) { commit(plan.next); return }
         val after = requireNotNull(manifest.route(plan.phaseBridge, requestedClip))
+        settlingTouch = false
         route.clear(); route.addAll(after)
         clipId = plan.phaseBridge; frameIndex = 0; revision++
     }
 
     fun peekNext(): ClipFrame {
         val clip = manifest.clips.getValue(clipId)
-        val safeEarlyExit = clip.interrupt == ClipInterrupt.IMMEDIATE && frameIndex in clip.safeExitFrames
-        if (route.isNotEmpty() && (frameIndex == clip.frames.lastIndex || safeEarlyExit)) return ref(route.first, 0)
+        if (route.isNotEmpty() && canInterrupt) return ref(route.first, 0)
         if (frameIndex < clip.frames.lastIndex) return ref(clipId, frameIndex + 1)
         if (clip.loop) return ref(clipId, 0)
         val home = manifest.route(clipId, returnIdle()) ?: return current
@@ -223,6 +281,7 @@ class ClipDirector(val manifest: ClipManifest) {
     /** Caller commits only after the exact frame is decoded; slow I/O pauses rather than invents frames. */
     fun commit(next: ClipFrame) {
         require(next == peekNext()) { "不能跳过动作帧或绕过姿态转移" }
+        if (next.index == 0) settlingTouch = false
         if (next.clipId != clipId) {
             if (route.firstOrNull() == next.clipId) route.removeFirst()
             else { // One-shot completed without a new request: retain the entire authored return route.
@@ -242,18 +301,37 @@ class ClipDirector(val manifest: ClipManifest) {
     /** Prioritized lookahead without mutating playback. Includes the next clip's first frames. */
     fun prefetchPaths(lookAhead: Int = 8): List<String> {
         val clip = manifest.clips.getValue(clipId)
-        val result = linkedSetOf(current.path, peekNext().path)
+        val next = peekNext()
+        val result = linkedSetOf(current.path, next.path)
         // Protect the next genuine source frame plus the nearest bridge entry/next sample before
         // lower-priority lookahead; even the six-frame pressure budget can make this choice.
         upcomingPhaseBridge()?.let { result.addAll(it.frames.take(2)) }
         for (step in 1..lookAhead) {
+            if (next.clipId != clipId) break
             val index = frameIndex + step
             if (index <= clip.frames.lastIndex) result += clip.frames[index]
             else if (clip.loop && route.isEmpty()) result += clip.frames[index % clip.frames.size]
         }
         val nextClip = route.firstOrNull() ?: if (!clip.loop) manifest.route(clipId, returnIdle())?.firstOrNull() else null
-        nextClip?.let { result.addAll(manifest.clips.getValue(it).frames.take(3)) }
+        nextClip?.let {
+            val part = manifest.clips.getValue(it)
+            val following = route.elementAtOrNull(1)
+            if (following != null && atNeutralHold(part, 0, following)) {
+                result += part.frames.first()
+                result.addAll(manifest.clips.getValue(following).frames.take(3))
+            } else result.addAll(part.frames.take(3))
+        }
+        // Warm just the next reachable anchor during idle, behind normal playback.
+        // If memory is tight these speculative frames are the first to drop.
+        if (route.isEmpty()) manifest.phaseExits(clipId).firstOrNull {
+            it.phaseEntry!!.atFrame - frameIndex in 1..lookAhead
+        }?.let { result.addAll(it.frames.take(2)) }
         return result.toList()
     }
     private fun ref(id: String, frame: Int) = ClipFrame(id, frame, manifest.clips.getValue(id).frames[frame])
+
+    private companion object {
+        val TOUCH_RESPONSES = setOf("pet_head", "nuzzle", "tilt", "wave", "lick_paw", "stretch",
+            "cuddle", "belly_up", "relax", "soothe", "happy", "tail_wag")
+    }
 }

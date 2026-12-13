@@ -26,9 +26,40 @@ def entity_overlap(row,folder,prop):
     layer.alpha_composite(dog,tuple(map(round,row['dog']['rootOffset'])))
     obj=next(o for o in row['props'] if o['id']==prop)
     second=Image.new('RGBA',layer.size)
-    placed(second,rgba(HERE/'props'/(prop+'.png')),obj['center'],obj['clockwiseDegrees'])
-    d,b=np.array(layer.getchannel('A'))>=128,np.array(second.getchannel('A'))>=128
+    point=row.get('mouthContact',{}).get('projectedCenter',obj['center'])
+    placed(second,rgba(HERE/'props'/(prop+'.png')),point,obj['clockwiseDegrees'])
+    d,b=np.array(layer.getchannel('A'))>=64,np.array(second.getchannel('A'))>=64
     return {'distancePx':round(float(distance_transform_edt(~d)[b].min()),3),'maskOverlapPx':int((b&d).sum())}
+
+def verify_ball(rows,folder):
+    # Check every frame, including the off-screen portions of each flight.
+    # Use the projected grip and full toy diameter for a conservative edge test.
+    rules=json.loads(Path(__file__).with_name('ball-approach.json').read_text())
+    assert len(rows)==rules['intervals']+1
+    start,end=rules['mouthContactInclusive']
+    measures={}
+    for f,row in enumerate(rows):
+        sample=entity_overlap(row,folder,'ball')
+        measures[str(f)]=sample
+        if f==rules['noseContact'] or start<=f<=end:
+            assert sample['maskOverlapPx']>0,(f,sample)
+        else:
+            assert sample['maskOverlapPx']==0,(f,sample)
+            if f>end:
+                assert sample['distancePx']>=rules['releaseClearancePx'],(f,sample)
+    first,last=rules['gripInclusive']
+    for f in range(first,last+1):
+        q=rows[f]['mouthContact']
+        assert q['nearUpperCover'] and q['nearLowerCover']
+        assert 0<q['visibleObjectPixels']<q['objectPixels']
+    y=[r['props'][0]['center'][1] for r in rows]
+    floor=rules['floorY']
+    assert max(y)==floor
+    assert [f for f,h in enumerate(y) if h==floor and y[f-1]<floor]==rules['groundContacts']
+    for a,b in ((0,8),(8,26),(26,49),(49,62),(97,108),(108,122),(122,130),(130,134)):
+        for f in range(a+1,b):
+            assert abs(y[f+1]-2*y[f]+y[f-1]-rules['gravityPxPerFrameSquared'])<.003,f
+    return measures
 
 def main():
     index={'version':1,'fps':24,'rigModel':'../rig/CuteDog.model3.json','rigEditable':'../rig/Interactions.cmo3',
@@ -78,14 +109,7 @@ def main():
                   'firstAndLastDrawingVisiblePixelDifferences':diffs,'minAdjacentDogSilhouetteIoU':round(min_iou,4),
                   'multiComponentOpaqueFramesAt6px':strays}
         if name=='play_ball':
-            measures={str(f):entity_overlap(rows[f],folder,'ball') for f in (25,26,27,63,66,109,110,111,112,113)}
-            assert measures['25']['distancePx']>5 and measures['26']['maskOverlapPx']>0 and measures['27']['distancePx']>0
-            assert measures['66']['maskOverlapPx']>0 and measures['109']['distancePx']>0 and measures['111']['maskOverlapPx']>100 and measures['113']['distancePx']>0
-            for f in range(68,91):
-                q=rows[f]['mouthContact']
-                assert q['nearUpperCover'] and q['nearLowerCover']
-                assert 0<q['visibleObjectPixels']<q['objectPixels']
-            qa[name]['halfAlphaBallContact']=measures
+            qa[name]['quarterAlphaBallContact']=verify_ball(rows,folder)
             qa[name]['chaseDistancePx']=rows[31]['dog']['rootOffset'][0]-rows[61]['dog']['rootOffset'][0]
             source_hash=hashlib.sha256()
             for idx in range(31):
@@ -95,7 +119,7 @@ def main():
             qa[name]['chaseSourceMatchedSamples']=31
             if (mobile/'motion.json').is_file():
                 vis=mobile_data['propVisibilityBySourceFrame']['ball']['whole']
-                checks=[26,66,94,111]
+                checks=[8,26,49,66,94,108]
                 assert all(f in vis for f in checks)
                 qa[name]['wholeBallVisibleAtMobileContacts']=checks
         if name=='treat':

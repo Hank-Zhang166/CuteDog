@@ -116,6 +116,9 @@ def evaluate():
         neutral=np.array(Image.open(frame_paths[0]).convert('RGBA'))
         for path,v in zip(frame_paths,keys,strict=True):
             raw=np.array(Image.open(path).convert('RGBA'))
-            pixel=registered_pixels(raw,neutral,v['yaw'],v['rootDegrees'],v['tipLag'])
+            # Use the exact keyed skull rotation, without an intermediate texture
+            # bake and a second resampling of the eyes and nose.
+            pixel=(skull.sample(STAND,v['yaw']) if name!='tail_wag' else
+                   registered_pixels(raw,neutral,v['yaw'],v['rootDegrees'],v['tipLag']))
             Image.fromarray(pixel).save(path,lossless=True,exact=True,method=1)
 if __name__=='__main__':model();evaluate()

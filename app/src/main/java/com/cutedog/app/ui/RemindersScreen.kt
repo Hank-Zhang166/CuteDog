@@ -1,199 +1,313 @@
 package com.cutedog.app.ui
 
 import android.app.DatePickerDialog
-import android.app.TimePickerDialog
-import androidx.compose.foundation.focusable
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalView
-import android.view.inputmethod.InputMethodManager
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.cutedog.app.data.Reminder
-import com.cutedog.app.reminder.ReminderDraftParser
-import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.ZoneId
+import java.time.*
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.delay
+
+private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINESE)
+private val dayFormat = DateTimeFormatter.ofPattern("M月d日", Locale.CHINESE)
+private fun dayLabel(date: LocalDate, today: LocalDate) = when (date) {
+    today -> "今天"
+    today.plusDays(1) -> "明天"
+    today.plusDays(2) -> "后天"
+    today.minusDays(1) -> "昨天"
+    else -> if (date.year == today.year) date.format(dayFormat) else date.toString()
+}
 
 @Composable
-internal fun RemindersScreen(reminders: List<Reminder>, onAdd: () -> Unit, onEdit: (Reminder) -> Unit, onComplete: (Reminder) -> Unit, onChanged: () -> Unit = {}) {
+internal fun RemindersScreen(
+    reminders: List<Reminder>, onAdd: () -> Unit, onEdit: (Reminder) -> Unit,
+    onComplete: (Reminder) -> Unit, onChanged: () -> Unit,
+    text: String, onText: (String) -> Unit, saving: Boolean,
+    onQuickSave: (Reminder) -> Unit, onExpand: (String, Long?) -> Unit,
+    createdId: Long, onBack: () -> Unit,
+) {
     val context = LocalContext.current
-    val focusManager = LocalFocusManager.current
+    val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val hostView = LocalView.current
-    val resultsFocus = remember { FocusRequester() }
+    val c = MaterialTheme.colorScheme
+    val list = rememberLazyListState()
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableIntStateOf(0) }
     var prioritySort by rememberSaveable { mutableStateOf(false) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var showFilters by rememberSaveable { mutableStateOf(false) }
     var backups by rememberSaveable { mutableStateOf(false) }
     var missed by rememberSaveable { mutableStateOf(false) }
-    val now = System.currentTimeMillis()
-    val today = LocalDate.now()
-    val selected = reminders.filter { item ->
-        val date = Instant.ofEpochMilli(item.dueAt).atZone(ZoneId.systemDefault()).toLocalDate()
-        val matches = when (filter) { 1 -> !item.completed && date == today; 2 -> !item.completed && item.dueAt > now; 3 -> !item.completed && item.dueAt < now; 4 -> item.completed; else -> !item.completed }
-        matches && (item.title + item.details).contains(search, ignoreCase = true) && (category == null || item.category == category) && (selectedDate == null || date.toString() == selectedDate)
-    }.let { if (prioritySort) it.sortedWith(compareByDescending<Reminder> { r -> r.priority }.thenBy { r -> r.dueAt }) else it.sortedBy { r -> r.dueAt } }
-    Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).testTag("reminders_screen")) {
-        Spacer(Modifier.height(18.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("把小事记好", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f).focusRequester(resultsFocus).focusable())
-            FilledTonalButton(onClick = onAdd, contentPadding = PaddingValues(horizontal = 16.dp), modifier = Modifier.testTag("reminder_new")) { Text("＋ 新建") }
+    var searchFocus by remember { mutableStateOf(false) }
+    val now by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            value = System.currentTimeMillis()
         }
-        LazyColumn(Modifier.weight(1f).testTag("reminders_list"), contentPadding = PaddingValues(top = 14.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item {
-                OutlinedTextField(search, { search = it }, modifier = Modifier.fillMaxWidth().testTag("reminder_search"), singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = {
-                        // Give keyboard-navigation mode a concrete non-editor destination. On
-                        // Android 8 a cleared focus owner can immediately reselect the text field.
-                        focusManager.clearFocus(force = true)
-                        resultsFocus.requestFocus()
-                        keyboard?.hide()
-                        context.getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(hostView.windowToken, 0)
-                    }),
-                    label = { Text("搜索标题或内容") }, shape = RoundedCornerShape(18.dp))
+    }
+    fun hideIme() { focus.clearFocus(force = true); keyboard?.hide() }
+    fun reset() {
+        filter = 0; category = null; selectedDate = null; prioritySort = false
+        search = ""; showFilters = false; hideIme()
+    }
+    val categories = remember(reminders) { reminders.map { it.category }.distinct().sorted() }
+    LaunchedEffect(categories) { if (category !in categories) category = null }
+    val plan = remember(reminders, now, filter, search, category, selectedDate, prioritySort) {
+        memoPlan(reminders, now, filter, search, category, selectedDate?.let(LocalDate::parse), prioritySort)
+    }
+    var observedId by rememberSaveable { mutableLongStateOf(0L) }
+    LaunchedEffect(createdId, reminders) {
+        if (createdId != 0L && createdId != observedId && reminders.any { it.id == createdId }) {
+            observedId = createdId
+            if (plan.visible.none { it.id == createdId }) reset()
+            list.scrollToItem(0)
+        }
+    }
+    val filtered = category != null || selectedDate != null || prioritySort
+    Column(Modifier.fillMaxSize().testTag("reminders_screen")) {
+        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 14.dp, top = 10.dp, bottom = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            LifeBackButton(onBack)
+            Text("备忘录", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+            IconButton(onClick = {
+                hideIme()
+                val day = selectedDate?.let(LocalDate::parse) ?: plan.today
+                DatePickerDialog(context, { _, y, m, d ->
+                    selectedDate = LocalDate.of(y, m + 1, d).toString()
+                    if (filter in 1..3) filter = 0
+                }, day.year, day.monthValue - 1, day.dayOfMonth).show()
+            }, modifier = Modifier.creamCard(24.dp).semantics { contentDescription = "按日期查找" }) {
+                MemoGlyph(MemoIcon.CALENDAR, tint = c.primary)
             }
-            item {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("待办", "今天", "即将", "逾期", "完成").forEachIndexed { index, label -> FilterChip(filter == index, { filter = index }, label = { Text(label) }, modifier = Modifier.testTag("reminder_filter_$index")) }
+            Button(onClick = onAdd, modifier = Modifier.testTag("reminder_new").coffeeButton(24.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = c.onPrimary)) {
+                MemoGlyph(MemoIcon.ADD, 19.dp)
+                Spacer(Modifier.width(3.dp)); Text("新建")
+            }
+        }
+        LazyColumn(Modifier.weight(1f).testTag("reminders_list"), state = list,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            item("progress") {
+                AnimatedVisibility(!searchFocus && search.isEmpty()) { DailyProgress(plan.today, plan.total, plan.done) }
+            }
+            item("find") {
+                Row(Modifier.fillMaxWidth().creamCard(18.dp).padding(start = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    MemoGlyph(MemoIcon.FIND, 19.dp, c.onSurfaceVariant)
+                    BasicTextField(search, { search = it.take(200) },
+                        modifier = Modifier.weight(1f).padding(horizontal = 9.dp).onFocusChanged { searchFocus = it.isFocused }
+                            .testTag("reminder_search").semantics { contentDescription = "搜索备忘录" },
+                        singleLine = true, cursorBrush = SolidColor(c.primary),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = c.onSurface),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { hideIme() }),
+                        decorationBox = { input ->
+                            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) {
+                                if (search.isEmpty()) Text("搜索备忘录", color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                                input()
+                            }
+                        })
+                    if (search.isNotEmpty()) IconButton({ search = "" }, Modifier.semantics { contentDescription = "清除搜索" }) {
+                        MemoGlyph(MemoIcon.CLOSE, 17.dp)
+                    }
+                    VerticalDivider(Modifier.height(19.dp), color = c.outlineVariant)
+                    IconButton({ hideIme(); showFilters = !showFilters }, modifier = Modifier.testTag("memo_filters")
+                        .semantics { contentDescription = "分类和排序"; stateDescription = if (showFilters) "已展开" else "已收起" }) {
+                        MemoGlyph(MemoIcon.FILTER, tint = if (filtered || showFilters) c.tertiary else c.onSurface)
+                    }
                 }
             }
-            if (reminders.isNotEmpty()) item {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(category == null, { category = null }, label = { Text("所有分类") })
-                    reminders.map { it.category }.distinct().sorted().forEach { value -> FilterChip(category == value, { category = value }, label = { Text(value) }) }
+            item("filters") {
+                Column {
+                    AnimatedVisibility(showFilters) {
+                        Column {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(category == null, { category = null }, label = { Text("所有分类") })
+                                categories.forEach { value -> FilterChip(category == value, { category = value }, label = { Text(value) }) }
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(!prioritySort, { prioritySort = false }, label = { Text("时间从早到晚") })
+                                FilterChip(prioritySort, { prioritySort = true }, label = { Text("重要优先") })
+                            }
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        listOf("待办", "今天", "即将", "逾期", "完成").forEachIndexed { i, label ->
+                            val selected = filter == i
+                            val bg by animateColorAsState(if (selected) c.primary else Color.Transparent, label = "筛选背景")
+                            Box(Modifier.heightIn(min = 46.dp).testTag("reminder_filter_$i").clip(CircleShape)
+                                .semantics { this.selected = selected }.clickable(role = Role.Tab) {
+                                    hideIme(); filter = i
+                                    if (i in 1..3) selectedDate = null
+                                }.padding(vertical = 4.dp).background(bg, CircleShape).padding(horizontal = 13.dp, vertical = 7.dp),
+                                contentAlignment = Alignment.Center) {
+                                Text(label, style = MaterialTheme.typography.labelLarge,
+                                    color = if (selected) c.onPrimary else c.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    if (filtered || search.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                        val summary = listOfNotNull(selectedDate, category, if (prioritySort) "重要优先" else null,
+                            "${plan.visible.size} 件").joinToString(" · ")
+                        Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall, color = c.secondary)
+                        TextButton({ reset() }) { Text("清除筛选") }
+                    }
                 }
             }
-            item {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { val date = selectedDate?.let(LocalDate::parse) ?: today; DatePickerDialog(context, { _, y, m, d -> selectedDate = LocalDate.of(y, m + 1, d).toString() }, date.year, date.monthValue - 1, date.dayOfMonth).show() }) { Text(selectedDate ?: "选个日期") }
-                    if (selectedDate != null) TextButton(onClick = { selectedDate = null }) { Text("清除日期") }
-                    TextButton(onClick = { prioritySort = !prioritySort }) { Text(if (prioritySort) "优先级 ↓" else "时间 ↓") }
+            if (plan.visible.isEmpty()) item("empty") {
+                EmptyNote(if (search.isNotEmpty() || filtered) "没找到符合条件的事项" else "这里还很清爽",
+                    if (search.isNotEmpty() || filtered) "试试其他关键词，或清除筛选。" else "在下方记一件事，比如「明天下午三点取快递」。")
+            }
+            itemsIndexed(plan.visible, key = { _, item -> item.id }) { i, item ->
+                val date = item.dueAt.memoDate()
+                val previous = plan.visible.getOrNull(i - 1)
+                Column(Modifier.animateItem(fadeInSpec = tween(170), fadeOutSpec = tween(150))) {
+                    if (prioritySort && previous?.priority != item.priority) {
+                        GroupTitle(when (item.priority) { 3 -> "重要"; 2 -> "普通"; else -> "低优先级" })
+                    } else if (!prioritySort && previous?.dueAt?.memoDate() != date) {
+                        GroupTitle(dayLabel(date, plan.today))
+                    }
+                    ReminderRow(item, { hideIme(); onEdit(item) }, { hideIme(); onComplete(item) }, prioritySort, now)
+                }
+            }
+            item("history") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                     TextButton(onClick = { backups = true }, modifier = Modifier.testTag("reminder_backup")) { Text("备份") }
                     TextButton(onClick = { missed = true }, modifier = Modifier.testTag("reminder_delivery")) { Text("提醒记录") }
                 }
             }
-            item { Text("${selected.size} 件事项", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge) }
-            if (selected.isEmpty()) item { EmptyNote(if (search.isNotEmpty() || category != null || selectedDate != null) "暂时没有找到" else "这里还很清爽", if (search.isNotEmpty() || category != null || selectedDate != null) "换一个词，或者试试其他日期和分类。" else "点右上角新建，添加一件你在意的小事。") }
-            items(selected, key = { it.id }) { item -> ReminderRow(item, { onEdit(item) }, { onComplete(item) }) }
         }
+        QuickNote(text, onText, saving, now, onAdd, onQuickSave, onExpand)
     }
     if (backups) ReminderBackupDialog({ backups = false }, onChanged)
     if (missed) ReminderDeliveryDialog(onDismiss = { missed = false }, onEdit = { missed = false; onEdit(it) }, onChanged = onChanged)
 }
 
 @Composable
-internal fun ReminderRow(item: Reminder, onClick: () -> Unit, onComplete: () -> Unit) {
-    Surface(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).testTag("reminder_${item.id}").clickable(onClick = onClick), shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface) {
-        Row(Modifier.padding(start = 8.dp, end = 16.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(item.completed, { onComplete() }, modifier = Modifier.testTag("reminder_complete_${item.id}").semantics { contentDescription = (if (item.completed) "撤销完成：" else "完成：") + item.title })
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(item.title, style = MaterialTheme.typography.titleMedium, textDecoration = if (item.completed) TextDecoration.LineThrough else null)
-                val overdue = !item.completed && item.dueAt < System.currentTimeMillis()
-                Text((if (overdue) "已逾期 · " else "") + formatTime(item.dueAt), style = MaterialTheme.typography.labelSmall, color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                if (item.details.isNotBlank()) Text(item.details, maxLines = 2, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(item.category + if (item.repeat != "none") " · ${repeatLabel(item.repeat)}" else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
+private fun GroupTitle(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 3.dp, bottom = 8.dp))
+}
+
+@Composable
+private fun QuickNote(
+    text: String, onText: (String) -> Unit, saving: Boolean, now: Long,
+    onAdd: () -> Unit, onSave: (Reminder) -> Unit, onExpand: (String, Long?) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val focus = LocalFocusManager.current
+    val draft = remember(text, now) { quickMemo(text, now) }
+    fun expand() {
+        focus.clearFocus()
+        if (text.isBlank()) onAdd() else onExpand(draft?.title ?: text.trim(), draft?.dueAt)
+    }
+    fun submit() {
+        if (saving || text.isBlank()) return
+        if (draft == null || draft.dueAt <= System.currentTimeMillis()) expand()
+        else { focus.clearFocus(); onSave(draft) }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp).creamCard(26.dp)) {
+        AnimatedVisibility(text.isNotBlank()) {
+            TextButton({ expand() }, enabled = !saving, contentPadding = PaddingValues(horizontal = 16.dp)) {
+                MemoGlyph(MemoIcon.CLOCK, 17.dp)
+                Spacer(Modifier.width(6.dp))
+                Text(if (draft == null) "请确认提醒时间" else formatTime(draft.dueAt) + " 提醒")
+                MemoGlyph(MemoIcon.NEXT, 16.dp)
             }
-            if (item.priority >= 3) Text("重要", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(start = 8.dp))
         }
+        Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton({ expand() }, enabled = !saving, modifier = Modifier.semantics { contentDescription = "打开详细编辑" }) {
+                MemoGlyph(MemoIcon.ADD, 23.dp, colors.primary)
+            }
+            BasicTextField(text, { onText(it.take(200)) }, singleLine = true, enabled = !saving,
+                modifier = Modifier.weight(1f).testTag("memo_quick_text").semantics { contentDescription = "快速记录" },
+                textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submit() }),
+                decorationBox = { input ->
+                    Box(Modifier.heightIn(min = 54.dp), contentAlignment = Alignment.CenterStart) {
+                        if (text.isEmpty()) Text("随手记，试试「明早9点开会」", maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        input()
+                    }
+                })
+            val enabled = !saving && text.isNotBlank()
+            IconButton({ submit() }, enabled = enabled, modifier = Modifier.size(43.dp).testTag("memo_quick_save")
+                .semantics { contentDescription = if (draft == null) "确认时间" else "快速保存" }
+                .then(if (enabled) Modifier.coffeeButton(22.dp) else Modifier.background(colors.primaryContainer, CircleShape))) {
+                MemoGlyph(MemoIcon.ARROW, tint = if (enabled) colors.onPrimary else colors.primary)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ReminderRow(item: Reminder, onClick: () -> Unit, onComplete: () -> Unit,
+                         showDate: Boolean = false, now: Long = System.currentTimeMillis()) {
+    val c = MaterialTheme.colorScheme
+    val overdue = !item.completed && item.dueAt < now
+    val date = Instant.ofEpochMilli(item.dueAt).atZone(ZoneId.systemDefault())
+    val time = (if (showDate) dayLabel(date.toLocalDate(), now.memoDate()) + " " else "") + date.format(timeFormat)
+    val ink = if (item.completed) c.onSurfaceVariant else c.onSurface
+    Row(Modifier.fillMaxWidth().testTag("reminder_${item.id}").creamCard(19.dp)
+        .clickable(onClick = onClick).padding(start = 3.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).testTag("reminder_complete_${item.id}").clip(CircleShape)
+            .semantics { contentDescription = (if (item.completed) "撤销完成：" else "完成：") + item.title }
+            .toggleable(item.completed, role = Role.Checkbox) { onComplete() }, contentAlignment = Alignment.Center) {
+            val tone by animateColorAsState(if (item.completed) c.primary else Color.Transparent, label = "勾选")
+            Box(Modifier.size(23.dp).background(tone, CircleShape)
+                .border(1.6.dp, if (item.completed) c.primary else c.outline, CircleShape), contentAlignment = Alignment.Center) {
+                if (item.completed) MemoGlyph(MemoIcon.TICK, 18.dp, c.onPrimary)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(item.title, style = MaterialTheme.typography.titleMedium, color = ink,
+                textDecoration = if (item.completed) TextDecoration.LineThrough else null)
+            if (item.details.isNotBlank()) Text(item.details, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium, color = c.onSurfaceVariant)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                val color = if (overdue) c.error else c.onSurfaceVariant
+                MemoGlyph(MemoIcon.CLOCK, 14.dp, color)
+                Spacer(Modifier.width(4.dp))
+                Text((if (overdue) "已逾期 · " else "") + time, style = MaterialTheme.typography.labelSmall, color = color)
+                Text("  ·  " + item.category + if (item.repeat != "none") " · ${repeatLabel(item.repeat)}" else "",
+                    style = MaterialTheme.typography.labelSmall, color = c.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (item.priority == 3) Box(Modifier.padding(start = 5.dp).semantics { contentDescription = "重要" }) {
+            MemoGlyph(MemoIcon.FLAG, 18.dp, c.tertiary)
+        }
+        MemoGlyph(MemoIcon.NEXT, 18.dp, c.outline)
     }
 }
 
 internal fun repeatLabel(value: String) = when (value) { "daily" -> "每天"; "weekly" -> "每周"; "monthly" -> "每月"; else -> "不重复" }
-
-@Composable
-internal fun ReminderEditor(original: Reminder?, saving: Boolean = false, onDismiss: () -> Unit, onSave: (Reminder) -> Unit, onDelete: (Reminder) -> Unit) {
-    val context = LocalContext.current
-    var title by rememberSaveable { mutableStateOf(original?.title ?: "") }
-    var details by rememberSaveable { mutableStateOf(original?.details ?: "") }
-    var dueAt by rememberSaveable { mutableLongStateOf(original?.dueAt ?: System.currentTimeMillis() + 3600000) }
-    var lead by rememberSaveable { mutableStateOf((original?.leadMinutes ?: 0).toString()) }
-    var repeat by rememberSaveable { mutableStateOf(original?.repeat ?: "none") }
-    var priority by rememberSaveable { mutableIntStateOf(original?.priority ?: 2) }
-    var category by rememberSaveable { mutableStateOf(original?.category ?: "生活") }
-    var error by remember { mutableStateOf<String?>(null) }
-    var deleteConfirm by remember { mutableStateOf(false) }
-    fun pickTime() {
-        val date = Instant.ofEpochMilli(dueAt).atZone(ZoneId.systemDefault())
-        DatePickerDialog(context, { _, year, month, day ->
-            TimePickerDialog(context, { _, hour, minute ->
-                val wallTime = LocalDateTime.of(year, month + 1, day, hour, minute)
-                if (ZoneId.systemDefault().rules.getValidOffsets(wallTime).isEmpty()) context.message("所选时间处于夏令时跳转空档，请选择其他时间。")
-                else dueAt = wallTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            }, date.hour, date.minute, true).show()
-        }, date.year, date.monthValue - 1, date.dayOfMonth).show()
-    }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.widthIn(max = 680.dp).fillMaxWidth().fillMaxHeight(.94f).padding(horizontal = 12.dp), shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.background) {
-            Column(Modifier.padding(22.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (original == null) "记一件小事" else "编辑事项", style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = onDismiss) { Text("取消") }
-                }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("重要的事情，我陪你一起记得。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    OutlinedTextField(title, { title = it.take(200) }, modifier = Modifier.fillMaxWidth().testTag("reminder_title"), label = { Text("标题（必填）") }, singleLine = true, shape = RoundedCornerShape(16.dp))
-                    TextButton(onClick = {
-                        val draft = ReminderDraftParser.parse(title)
-                        if (draft == null) error = "未识别到明确的未来时间。可试试「明天下午三点记得给老师发邮件」。"
-                        else { title = draft.title; dueAt = draft.dueAt; error = null; context.message(draft.explanation) }
-                    }, enabled = title.isNotBlank()) { Text("从标题识别时间 · 保存前请确认") }
-                    OutlinedTextField(details, { details = it.take(10000) }, modifier = Modifier.fillMaxWidth().testTag("reminder_details"), label = { Text("详细内容") }, minLines = 3, maxLines = 6, shape = RoundedCornerShape(16.dp))
-                    OutlinedButton(onClick = { pickTime() }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("时间  ${formatTime(dueAt)}", modifier = Modifier.padding(vertical = 8.dp)) }
-                    Text("重复方式", style = MaterialTheme.typography.labelLarge)
-                    if (original != null && original.repeat != "none") Text("这里修改的是整组后续提醒。只想完成当前一次，请回到事项列表点完成并选择「完成本次」。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("none", "daily", "weekly", "monthly").forEach { value -> FilterChip(repeat == value, { repeat = value }, label = { Text(repeatLabel(value)) }) }
-                    }
-                    OutlinedTextField(lead, { lead = it.filter(Char::isDigit).take(5) }, modifier = Modifier.fillMaxWidth(), label = { Text("提前多少分钟提醒（0 为准时）") }, singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), shape = RoundedCornerShape(16.dp))
-                    OutlinedTextField(category, { category = it.take(24) }, modifier = Modifier.fillMaxWidth(), label = { Text("分类") }, singleLine = true, shape = RoundedCornerShape(16.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(1 to "低", 2 to "普通", 3 to "重要").forEach { (value, label) -> FilterChip(priority == value, { priority = value }, label = { Text(label) }) }
-                    }
-                    Text("精确提醒需要系统授权；未授权时会采用系统允许的非精确提醒。重启后会恢复未完成事项。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                    if (original != null) TextButton(onClick = { deleteConfirm = true }) { Text("删除这件事项", color = MaterialTheme.colorScheme.error) }
-                    Spacer(Modifier.height(8.dp))
-                }
-                Button(onClick = {
-                    val minutes = lead.toIntOrNull()
-                    error = when { title.isBlank() -> "请给事项起个名字。"; minutes == null || minutes !in 0..10080 -> "提前量应在 0 到 10080 分钟之间。"; category.isBlank() -> "请填写分类。"; dueAt <= System.currentTimeMillis() && (original == null || dueAt != original.dueAt) -> "请选择将来的提醒时间。"; else -> null }
-                    if (error == null) {
-                        val item = original?.copy(title = title.trim(), details = details.trim(), dueAt = dueAt, leadMinutes = minutes!!, repeat = repeat, priority = priority, category = category.trim(), snoozedUntil = 0, anchorDay = if (dueAt != original.dueAt) 0 else original.anchorDay, timeZoneId = if (dueAt != original.dueAt) ZoneId.systemDefault().id else original.timeZoneId)
-                            ?: Reminder(title = title.trim(), details = details.trim(), dueAt = dueAt, leadMinutes = minutes!!, repeat = repeat, priority = priority, category = category.trim())
-                        onSave(item)
-                    }
-                }, enabled = !saving, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).testTag("reminder_save"), shape = RoundedCornerShape(16.dp)) { Text(if (saving) "正在保存…" else "保存事项") }
-            }
-        }
-    }
-    if (deleteConfirm && original != null) AlertDialog(onDismissRequest = { deleteConfirm = false }, title = { Text("删除这件事项？") }, text = { Text("对应提醒也会取消，此操作无法撤销。") }, confirmButton = { TextButton(onClick = { deleteConfirm = false; onDelete(original) }) { Text("删除") } }, dismissButton = { TextButton(onClick = { deleteConfirm = false }) { Text("保留") } })
-}

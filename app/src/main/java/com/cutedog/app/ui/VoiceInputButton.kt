@@ -9,9 +9,15 @@ import android.widget.ImageButton
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -62,8 +68,15 @@ internal fun VoiceInputButton(enabled: Boolean, onStart: () -> Unit, onText: (St
         owner.lifecycle.addObserver(observer)
         onDispose { owner.lifecycle.removeObserver(observer); conversation.close() }
     }
-    AndroidView(modifier = Modifier.size(48.dp).testTag("chat_mic"), factory = { ctx ->
+    val colors = MaterialTheme.colorScheme
+    val backgroundColor by animateColorAsState(if (holding) colors.primary else colors.secondaryContainer, label = "micSurface")
+    val iconColor by animateColorAsState(if (holding) colors.onPrimary else colors.onSecondaryContainer, label = "micInk")
+    AndroidView(modifier = Modifier.size(48.dp).clip(CircleShape).background(backgroundColor)
+        .testTag("chat_mic"), factory = { ctx ->
         ImageButton(ctx).apply {
+            background = null
+            val inset = (12 * resources.displayMetrics.density).toInt()
+            setPadding(inset, inset, inset, inset)
             setImageResource(android.R.drawable.ic_btn_speak_now)
             setOnClickListener { if (holding) release(true) else start() }
             setOnTouchListener { view, event ->
@@ -80,6 +93,8 @@ internal fun VoiceInputButton(enabled: Boolean, onStart: () -> Unit, onText: (St
     }, update = {
         it.isEnabled = enabled
         it.isPressed = holding
+        it.alpha = if (enabled) 1f else .48f
+        it.setColorFilter(iconColor.toArgb())
         it.contentDescription = if (holding) "松手发送，滑出取消" else "麦克风，按住说话"
     })
 }

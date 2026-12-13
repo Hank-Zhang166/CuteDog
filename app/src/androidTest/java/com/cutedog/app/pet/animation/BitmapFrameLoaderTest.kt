@@ -77,6 +77,56 @@ class BitmapFrameLoaderTest {
         }
     }
 
+    @Test fun compactActionEntriesShareOneBufferWithoutBypassingOrientationOrPhaseProof() {
+        val data = png(Color.BLUE)
+        val digest = ClipIntegrity.sha256(data)
+        val paths = listOf("stand", "pet", "wave", "opposite", "bridge")
+        BitmapFrameLoader(FrameAssetSource { ByteArrayInputStream(data) }, 64, 64,
+            frameDigests = paths.associateWith { digest }, mirroredPaths = setOf("opposite"),
+            verificationDependencies = mapOf("bridge" to listOf(AssetDigest("anchor", "0".repeat(64)))),
+            contentAddressed = true).use { loader ->
+            loader.prefetch(paths)
+            waitUntil { loader.error("bridge") != null && loader.isReady("opposite") }
+            val held = requireNotNull(loader.readyAndPin("wave", setOf("wave")))
+            assertSame(held, loader.ready("stand"))
+            assertSame(held, loader.ready("pet"))
+            assertNotSame(held, loader.ready("opposite"))
+            assertFalse(loader.isReady("bridge"))
+            assertEquals(2L, loader.stats().decodedFrames)
+            loader.trimMemory()
+            assertSame(held, loader.ready("wave"))
+            assertEquals(64L * 64 * 4, loader.stats().allocatedBytes)
+        }
+    }
+
+    @Test fun refetchAfterCancellationDoesNotWaitForAnotherTickOrInheritAnOldFailure() {
+        val data = png(Color.BLUE)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val first = AtomicBoolean(true)
+        BitmapFrameLoader(FrameAssetSource {
+            if (first.getAndSet(false)) {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                throw java.io.IOException("Cancelled read")
+            }
+            ByteArrayInputStream(data)
+        }, 64, 64).use { loader ->
+            try {
+                loader.prefetch(listOf("first"))
+                assertTrue(entered.await(3, TimeUnit.SECONDS))
+                loader.cancelPrefetch()
+                loader.prefetch(listOf("first"))
+                release.countDown()
+                waitUntil { loader.isReady("first") }
+                assertNull(loader.error("first"))
+                assertEquals(1L, loader.stats().discardedFrames)
+                assertEquals(1L, loader.stats().decodedFrames)
+                assertEquals(64L * 64 * 4, loader.stats().allocatedBytes)
+            } finally { release.countDown() }
+        }
+    }
+
     @Test fun decodingIsOffMainThreadCacheIsBoundedAndPinnedFrameIsNotReused() {
         val bytes = (0..15).associate { "fixture-$it" to png(Color.rgb(it * 15, 20, 30)) }
         val threads = ConcurrentLinkedQueue<Thread>()
@@ -197,6 +247,7 @@ class BitmapFrameLoaderTest {
                 waitUntil { !loader.stats().activeDecoder && loader.stats().pendingFrames == 0 }
                 assertNull(loader.ready("slow")); assertNull(loader.ready("unused"))
                 assertEquals(1, loader.stats().cachedFrames)
+                assertEquals(1L, loader.stats().decodedFrames)
                 assertEquals(1L, loader.stats().discardedFrames)
                 assertFalse(current.isRecycled); assertEquals(Color.BLUE, current.getPixel(0, 0))
                 logStats("cancelled-no-refill", loader)

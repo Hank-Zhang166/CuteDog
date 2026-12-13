@@ -10,11 +10,14 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +25,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -73,28 +79,11 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
         onDispose { lifecycle.removeObserver(observer) }
     }
     if (introductionVisible) { OnboardingScreen { introductionVisible = false }; return }
-    val overlay = remember(permissionRevision) { Settings.canDrawOverlays(context) }
+    val petLauncher = rememberPetLauncher(onNotificationPermission)
+    val overlay = petLauncher.allowed
+    val startOverlay = petLauncher.start
     val notifications = remember(permissionRevision) { context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() }
     val precise = remember(permissionRevision) { Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() }
-    fun summon() {
-        try {
-            OverlayService.startFromActivity(context)
-            onNotificationPermission()
-            context.message("桌宠已启动。双击桌宠可以选择互动。")
-        } catch (_: IllegalStateException) {
-            context.message("请在应用前台再次召唤桌宠。")
-        } catch (_: SecurityException) {
-            context.message("系统未允许启动桌宠，请检查悬浮窗权限。")
-        }
-    }
-    val overlayPermission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        permissionRevision++
-        if (Settings.canDrawOverlays(context)) summon() else context.message("悬浮窗权限尚未开启，随时可以回来召唤。")
-    }
-    fun startOverlay() {
-        if (Settings.canDrawOverlays(context)) summon()
-        else overlayPermission.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
-    }
     fun finishMicrophoneSetup() {
         if (DoubaoSettings(context).microphoneUploadAccepted) startOverlay()
         else showRealtimeMicrophoneConsent(context) { accepted -> if (accepted) startOverlay() }
@@ -112,41 +101,68 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).testTag("pet_settings_screen"), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Spacer(Modifier.height(4.dp))
-        Text("你的小狗，你的节奏", style = MaterialTheme.typography.headlineMedium)
-        Text("安静陪伴，也认真照顾每一件小事。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        SoftCard(Modifier.fillMaxWidth()) {
-            Text("给它一个名字", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(name, { name = it.take(16) }, label = { Text("小狗的名字") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
-            TextButton(onClick = { if (name.isNotBlank()) { prefs.name = name.trim(); context.message("以后就叫我${name.trim()}啦。") } else context.message("名字不能为空。") }) { Text("保存名字") }
+    val focus = LocalFocusManager.current
+    val colors = MaterialTheme.colorScheme
+    fun saveName() {
+        if (name.isBlank()) {
+            context.message("名字不能为空。")
+            return
+        }
+        name = name.trim()
+        prefs.name = name
+        focus.clearFocus()
+        context.message("以后就叫我${name}啦。")
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        .padding(horizontal = 18.dp, vertical = 20.dp).testTag("pet_settings_screen"),
+        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("我的小狗", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
+            PawMark(Modifier.size(46.dp))
         }
         SoftCard(Modifier.fillMaxWidth()) {
-            Text("陪你走出应用", style = MaterialTheme.typography.titleLarge)
-            Text("轻点小萨的头、腿或尾巴，它会用相应部位回应你。双击可以喂食、投球或聊天。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = { startOverlay() }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text(if (overlay) "召唤小狗" else "授权悬浮窗并召唤") }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                TextButton(onClick = { OverlayService.hide(context) }) { Text("临时隐藏") }
-                TextButton(onClick = { if (Settings.canDrawOverlays(context)) OverlayService.startFromActivity(context) else startOverlay() }) { Text("恢复显示") }
-                TextButton(onClick = { OverlayService.stop(context); context.message("桌宠已停止。备忘提醒仍会保留。") }) { Text("停止桌宠") }
+            Text("桌宠陪伴", style = MaterialTheme.typography.titleLarge)
+            Text("开启悬浮窗后，每次点桌面上的 CuteDog 图标，小狗都会出现。轻点头、腿或尾巴试试，双击可以喂食、投球或聊天。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            Button(onClick = { startOverlay() }, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).coffeeButton(),
+                shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = colors.onPrimary)) {
+                Text(if (overlay) "召唤小狗" else "授权悬浮窗并召唤")
             }
-            TextButton(onClick = ::prepareMicrophone) { Text("启用桌宠麦克风") }
-            HorizontalDivider()
-            Text("显示大小", style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { OverlayService.hide(context) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text("临时隐藏") }
+                TextButton(onClick = { if (Settings.canDrawOverlays(context)) OverlayService.startFromActivity(context) else startOverlay() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text("恢复显示") }
+                TextButton(onClick = { OverlayService.stop(context); context.message("桌宠已停止。备忘提醒仍会保留。") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text("停止桌宠") }
+            }
+            FilledTonalButton(onClick = ::prepareMicrophone, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("启用桌宠麦克风") }
+        }
+        SoftCard(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(name, { name = it.take(16) }, label = { Text("小狗的名字") },
+                    modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(16.dp),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { saveName() }))
+                FilledTonalButton(onClick = ::saveName, contentPadding = PaddingValues(horizontal = 14.dp),
+                    shape = RoundedCornerShape(16.dp)) { Text("保存") }
+            }
+        }
+        SoftCard(Modifier.fillMaxWidth()) {
+            Text("外观与互动", style = MaterialTheme.typography.titleLarge)
+            SliderLabel("显示大小", "${size.toInt()} dp")
             Slider(size, { size = it }, valueRange = 96f..220f, onValueChangeFinished = { prefs.size = size.toInt() })
-            Text("不透明度 · ${(opacity * 100).toInt()}%", style = MaterialTheme.typography.labelLarge)
+            SliderLabel("不透明度", "${(opacity * 100).toInt()}%")
             Slider(opacity, { opacity = it }, valueRange = .3f..1f, onValueChangeFinished = { prefs.opacity = opacity })
-            Text("活动节奏", style = MaterialTheme.typography.labelLarge)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("活动节奏", style = MaterialTheme.typography.titleMedium)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("quiet" to "安静", "balanced" to "平衡", "lively" to "活泼").forEach { (value, label) -> FilterChip(activity == value, { activity = value; prefs.activity = value }, label = { Text(label) }) }
             }
+            HorizontalDivider(color = colors.outlineVariant)
             SettingSwitch("锁定位置", "锁定后不再通过拖动改变位置。", locked) { locked = it; prefs.locked = it }
             SettingSwitch("开机后恢复陪伴", "受系统后台启动限制；必要时从通知或应用内恢复。", boot) { boot = it; prefs.boot = it }
             SettingSwitch("减少动态效果", "降低自主动作强度，减少视觉干扰。", reduced) { reduced = it; prefs.reducedMotion = it }
             SettingSwitch("轻触振动", "仅用于你主动与小狗互动时。", haptics) { haptics = it; prefs.haptics = it }
             SettingSwitch("互动音效", "默认关闭；静音、勿扰与休息时不主动发声。", sound) { sound = it; prefs.soundEnabled = it }
             if (sound) {
-                Text("音效音量", style = MaterialTheme.typography.labelLarge)
+                SliderLabel("音效音量", "${(volume / .7f * 100).toInt()}%")
                 Slider(volume, { volume = it }, valueRange = 0f.. .7f, onValueChangeFinished = { prefs.soundVolume = volume })
             }
             OutlinedButton(onClick = { regionsVisible = true }, modifier = Modifier.fillMaxWidth().testTag("pet_regions")) { Text("活动范围与避让区域") }
@@ -154,8 +170,11 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
             TextButton(onClick = { helpVisible = true }) { Text("查看互动方式") }
         }
         SoftCard(Modifier.fillMaxWidth()) {
-            Text("让提醒顺利抵达", style = MaterialTheme.typography.titleLarge)
-            PermissionRow("悬浮窗", overlay, "桌宠显示需要此权限。") { context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))) }
+            Text("提醒权限", style = MaterialTheme.typography.titleLarge)
+            PermissionRow("悬浮窗", overlay, "桌宠显示需要此权限。") {
+                if (overlay) context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
+                else startOverlay()
+            }
             PermissionRow("通知", notifications, "到期提醒通过系统通知送达。") {
                 if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) onNotificationPermission()
                 else context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
@@ -168,8 +187,8 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
             TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }) { Text("打开系统应用设置") }
         }
         SoftCard(Modifier.fillMaxWidth()) {
-            Text("每天一句暖心话", style = MaterialTheme.typography.titleLarge)
-            SettingSwitch("每日问候", "每日最多主动提醒一次；勿扰时段内不打扰。", dailyEnabled, modifier = Modifier.testTag("daily_enabled")) { dailyEnabled = it; daily.enabled = it; scope.launch { withContext(Dispatchers.IO) { DailyScheduler(context).schedule() } } }
+            Text("每日问候", style = MaterialTheme.typography.titleLarge)
+            SettingSwitch("开启问候", "每天最多一次，勿扰时段内不打扰。", dailyEnabled, modifier = Modifier.testTag("daily_enabled")) { dailyEnabled = it; daily.enabled = it; scope.launch { withContext(Dispatchers.IO) { DailyScheduler(context).schedule() } } }
             OutlinedTextField(hour, { hour = it.filter(Char::isDigit).take(2) }, label = { Text("问候时间（0–23 点）") }, modifier = Modifier.fillMaxWidth().testTag("daily_hour"), singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), shape = RoundedCornerShape(16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(quietStart, { quietStart = it.filter(Char::isDigit).take(2) }, label = { Text("勿扰开始（点）") }, modifier = Modifier.weight(1f).testTag("daily_quiet_start"), singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), shape = RoundedCornerShape(16.dp))
@@ -184,7 +203,7 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
             OutlinedButton(onClick = { historyVisible = true }, modifier = Modifier.fillMaxWidth().testTag("daily_history")) { Text("翻看历史与珍藏") }
         }
         SoftCard(Modifier.fillMaxWidth()) {
-            Text("陪伴，也尊重边界", style = MaterialTheme.typography.titleLarge)
+            Text("数据与隐私", style = MaterialTheme.typography.titleLarge)
             Text("事项、聊天与记忆默认保存在本机；联网聊天需使用你自己的模型服务。没有扣分、饥饿惩罚或强制互动。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             OutlinedButton(onClick = { aiSettings = true }, modifier = Modifier.fillMaxWidth()) { Text("模型服务设置") }
             TextButton(onClick = { policyVisible = true }) { Text("隐私与使用说明") }
@@ -201,8 +220,18 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
     if (gesturesVisible) GestureSettingsDialog { gesturesVisible = false }
     if (historyVisible) QuoteHistoryDialog { historyVisible = false; onRefresh() }
     if (aiSettings) AiSettingsDialog { aiSettings = false }
-    if (helpVisible) AlertDialog(onDismissRequest = { helpVisible = false }, title = { Text("和小狗相处的小方法") }, text = { Text("轻点头、腿或尾巴，看看小狗怎么回应。轻点身上的动作可在「手势与默认位置」设置。双击打开互动菜单，按住再拖可以移动桌宠。\n\n待办到提醒时间时，点击小狗旁的勾选框即可完成本次事项。\n\n在互动菜单选择「聊聊天」打开桌面聊天小窗，也可以按住麦克风说话，松手发送。点菜单外会收起菜单。临时隐藏可在本页或常驻通知中操作。") }, confirmButton = { TextButton(onClick = { helpVisible = false }) { Text("知道啦") } })
-    if (policyVisible) AlertDialog(onDismissRequest = { policyVisible = false }, title = { Text("你的数据，由你决定") }, text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text("CuteDog 不要求登录，不读取通讯录、位置、其他应用内容或屏幕。\n\n备忘录、设置、聊天和长期记忆保存在应用私有存储。API Key 使用 Android Keystore 加密。卸载或清除应用数据会删除本地内容，请先导出需要的记忆。\n\n只有主动发起联网聊天时，消息和近期上下文才发送给你设置的模型服务商。长期记忆默认关闭，开启后会随请求发送。服务商可能收取费用并按其隐私政策处理数据。\n\n你可以删除聊天、编辑或清空记忆、清除密钥。删除本机数据不会删除服务商已接收的数据。\n\n系统强制停止、通知拒绝、节电限制或设备关机可能影响提醒。重要事项请保留独立提醒渠道。") } }, confirmButton = { TextButton(onClick = { policyVisible = false }) { Text("知道了") } })
+    if (helpVisible) AlertDialog(onDismissRequest = { helpVisible = false }, title = { Text("和小狗相处的小方法") }, text = { Text("轻点头、腿或尾巴，看看小狗怎么回应。轻点身上的动作可在「手势与默认位置」设置。双击打开互动菜单。按住后拖动即可移动桌宠，等待时间可在「手势与默认位置」调整。\n\n待办到提醒时间时，点击小狗旁的勾选框即可完成本次事项。\n\n在互动菜单选择「聊聊天」打开桌面聊天小窗，也可以按住麦克风说话，松手发送。点菜单外会收起菜单。临时隐藏可在本页或常驻通知中操作。") }, confirmButton = { TextButton(onClick = { helpVisible = false }) { Text("知道啦") } })
+    if (policyVisible) AlertDialog(onDismissRequest = { policyVisible = false }, title = { Text("你的数据，由你决定") }, text = { Column(Modifier.verticalScroll(rememberScrollState())) { Text("CuteDog 不要求登录，不读取通讯录、位置、其他应用内容或屏幕。\n\n「日常」的六项工具都能离线使用。经期记录、纪念日留言、物品照片、清单和菜单只保存在本机，不会发给聊天服务，也不包含在备忘录备份里。设置、聊天和长期记忆保存在应用私有存储。API Key 使用 Android Keystore 加密。卸载或清除应用数据会删除本地内容，请先导出需要的记忆。\n\n只有主动发起联网聊天时，消息和近期上下文才发送给你设置的模型服务商。长期记忆默认关闭，开启后会随请求发送。服务商可能收取费用并按其隐私政策处理数据。\n\n你可以删除聊天、编辑或清空记忆、清除密钥。删除本机数据不会删除服务商已接收的数据。\n\n系统强制停止、通知拒绝、节电限制或设备关机可能影响提醒。重要事项请保留独立提醒渠道。") } }, confirmButton = { TextButton(onClick = { policyVisible = false }) { Text("知道了") } })
+}
+
+@Composable
+private fun SliderLabel(title: String, value: String) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.secondaryContainer) {
+            Text(value, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp))
+        }
+    }
 }
 
 @Composable
@@ -237,7 +266,7 @@ private fun QuoteHistoryDialog(onDismiss: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilterChip(!favoritesOnly, { favoritesOnly = false }, label = { Text("历史") }); FilterChip(favoritesOnly, { favoritesOnly = true }, label = { Text("珍藏") }) }
                 LazyColumn(Modifier.weight(1f).testTag("daily_history_list"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (quotes.isEmpty()) item { EmptyNote("温柔会慢慢积攒", "每天打开应用看一句，也可以把喜欢的话珍藏起来。") }
-                    items(quotes, key = { "${it.id}-${it.date}" }) { quote -> SoftCard(Modifier.fillMaxWidth()) {
+                    items(quotes, key = { "${it.id}-${it.date}" }) { quote -> SoftCard(Modifier.fillMaxWidth().padding(horizontal = 5.dp)) {
                         Text(quote.date, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(quote.text, style = MaterialTheme.typography.bodyLarge)
                         TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { repository.toggleFavorite(quote.id) }; revision++ } }) { Text(if (quote.favorite) "已珍藏 ♥" else "珍藏 ♡") }

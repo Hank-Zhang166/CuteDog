@@ -2,9 +2,24 @@
   "clip": "play_ball",
   "fps": 24,
   "intervals": 146,
-  "revisedRangeInclusive": [
+  "noseContact": 26,
+  "mouthContactInclusive": [
     62,
-    98
+    95
   ],
-  "approvedOutsideContactFrameDigest": "92998cf981bda68939132d82824bf1f989025e147f6cad9d81ee611f71a56dcc"
+  "gripInclusive": [
+    68,
+    90
+  ],
+  "floorY": 410,
+  "groundContacts": [
+    8,
+    49,
+    108,
+    122,
+    130,
+    134
+  ],
+  "gravityPxPerFrameSquared": 1.8,
+  "releaseClearancePx": 4
 }

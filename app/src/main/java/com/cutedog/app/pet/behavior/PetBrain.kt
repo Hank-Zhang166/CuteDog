@@ -312,6 +312,7 @@ class PetBrain(seed: Long = System.nanoTime()) {
         ).associateBy { it.id }
         private val interactions = mapOf(
             "touch_head" to listOf("pet_head", "nuzzle", "tilt"),
+            "touch_body" to listOf("cuddle", "soothe", "relax", "happy"),
             "touch_paw" to listOf("wave", "lick_paw", "stretch"),
             "touch_tail" to listOf("tail_wag"),
             "head" to listOf("pet_head", "nuzzle", "soothe"), "body" to listOf("cuddle", "belly_up", "relax"),

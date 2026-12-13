@@ -39,9 +39,7 @@ internal fun SectionTitle(title: String, action: String? = null, onAction: () ->
 
 @Composable
 internal fun SoftCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Surface(modifier, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
-    }
+    Column(modifier.creamCard().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
 }
 
 @Composable
@@ -63,8 +61,10 @@ internal fun NavGlyph(index: Int, active: Boolean) {
                 drawPath(p, color, style = line)
             }
             1 -> {
-                drawRoundRect(color, Offset(w * .15f, h * .1f), androidx.compose.ui.geometry.Size(w * .7f, h * .8f), androidx.compose.ui.geometry.CornerRadius(w * .1f), style = line)
-                for (n in 0..2) { val y = h * (.3f + n * .2f); drawLine(color, Offset(w * .34f, y), Offset(w * .68f, y), 1.6.dp.toPx()) }
+                for (x in 0..1) for (y in 0..1)
+                    drawRoundRect(color, Offset(w * (.1f + .46f * x), h * (.1f + .46f * y)),
+                        androidx.compose.ui.geometry.Size(w * .33f, h * .33f),
+                        androidx.compose.ui.geometry.CornerRadius(w * .1f), style = line)
             }
             2 -> {
                 val p = Path().apply { moveTo(w * .18f, h * .14f); lineTo(w * .83f, h * .14f); lineTo(w * .83f, h * .72f); lineTo(w * .4f, h * .72f); lineTo(w * .2f, h * .9f); lineTo(w * .2f, h * .72f); lineTo(w * .12f, h * .72f); lineTo(w * .12f, h * .2f); close() }

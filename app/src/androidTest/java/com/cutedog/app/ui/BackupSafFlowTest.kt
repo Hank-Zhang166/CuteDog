@@ -220,6 +220,7 @@ class BackupSafFlowTest {
             observer = null
             compose.activityRule.scenario.recreate()
             compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("life_memo").performClick()
             assertEquals(merged, observedRows("activity-recreated"))
             compose.onNodeWithTag("reminders_list").performScrollToNode(hasText(prefix + "C"))
             compose.onNodeWithText(prefix + "C").assertIsDisplayed()
@@ -269,6 +270,7 @@ class BackupSafFlowTest {
 
     private fun createReminder(suffix: String, details: String) {
         compose.onNodeWithTag("nav_1").performClick()
+        compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminder_new").performClick()
         compose.onNodeWithTag("reminder_title").performTextInput(prefix + suffix)
         compose.onNodeWithTag("reminder_details").performTextInput(details)

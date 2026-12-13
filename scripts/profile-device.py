@@ -32,8 +32,11 @@ RESTORABLE_PERMISSION_FLAGS = {
     "REVOKED_COMPAT": "revoked-compat", "USER_SENSITIVE_WHEN_GRANTED": "user-sensitive-when-granted",
     "USER_SENSITIVE_WHEN_DENIED": "user-sensitive-when-denied",
 }
-PAGE_MARKERS = {"home": ("桌宠设置与悬浮窗权限",), "reminders": ("把小事记好",),
-                "companion": ("记忆", "清空聊天"), "settings": ("你的小狗，你的节奏",)}
+MEMO_TAB = ("日常", "备忘录", "事项")
+PAGE_MARKERS = {"home": ("桌宠设置与悬浮窗权限",), "reminders": ("待办", "新建"),
+                "companion": ("记忆", "设置"), "settings": ("我的小狗",)}
+LEGACY_PAGE_MARKERS = {"reminders": ("把小事记好",), "companion": ("记忆", "清空聊天"),
+                       "settings": ("你的小狗，你的节奏",)}
 
 
 def verified_artwork_binding(apk, expected_sha256, expected_bytes=None):
@@ -250,7 +253,7 @@ def ui_observation(tree):
     selected = []
     for node in nodes:
         label = node.get("text", "")
-        if node.get("package") != PACKAGE or label not in ("首页", "事项", "陪伴", "小狗"):
+        if node.get("package") != PACKAGE or label not in ("首页", *MEMO_TAB, "陪伴", "小狗"):
             continue
         ancestor = node
         while ancestor is not None:
@@ -262,7 +265,10 @@ def ui_observation(tree):
     return {"available": True, "scope": "active_window_only_not_all_windows", "node_count": len(nodes),
             "packages": sorted({node.get("package", "") for node in nodes if node.get("package")}),
             "has_navigation": "首页" in app_labels and "小狗" in app_labels,
-            "page_markers": {name: all(marker in app_labels for marker in markers) for name, markers in PAGE_MARKERS.items()},
+            "page_markers": {
+                name: app_labels.issuperset(markers) or
+                (name in LEGACY_PAGE_MARKERS and app_labels.issuperset(LEGACY_PAGE_MARKERS[name]))
+                for name, markers in PAGE_MARKERS.items()},
             "selected_navigation": sorted(set(selected)),
             "system_error_dialog_text_observed": any(marker in label.lower() for label in labels for marker in error_labels)}
 
@@ -420,10 +426,11 @@ class Device:
 
     @staticmethod
     def find(tree, label):
+        labels = label if isinstance(label, tuple) else (label,)
         for node in tree.iter("node"):
             if node.get("package") != PACKAGE:
                 continue
-            if label not in (node.get("text", ""), node.get("content-desc", "")):
+            if not any(value in labels for value in (node.get("text", ""), node.get("content-desc", ""))):
                 continue
             bounds = list(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
             if len(bounds) == 4 and bounds[2] > bounds[0] and bounds[3] > bounds[1] and node.get("enabled", "true") == "true":
@@ -489,6 +496,9 @@ class Device:
         self.wait(unlocked, 15, "Interactive and keyguard-dismissed states were not both observed")
 
     def show_page(self, label, page, capture=True):
+        if page == "reminders" and self.find(self.tree(), "日常"):
+            self.tap("日常")
+            label = "备忘录"
         self.tap(label)
         self.wait(lambda: ui_observation(self.tree())["page_markers"][page], 12,
                   f"The {label} tab did not expose its actual {page} content")
@@ -772,7 +782,7 @@ def main():
         device.run("shell", "input", "keyevent", "KEYCODE_WAKEUP")
         device.run("shell", "wm", "dismiss-keyguard")
         check("initial-launch-unlocked", device.launch)
-        for label, page in (("首页", "home"), ("事项", "reminders"), ("陪伴", "companion"), ("小狗", "settings")):
+        for label, page in (("首页", "home"), (MEMO_TAB, "reminders"), ("陪伴", "companion"), ("小狗", "settings")):
             check("visual-page-" + page, lambda label=label, page=page: device.show_page(label, page))
         check("return-to-home-before-measurement", lambda: device.show_page("首页", "home", capture=False))
         device.stage = "foreground-measurement"

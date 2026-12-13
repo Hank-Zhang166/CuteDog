@@ -4,11 +4,12 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Canvas
-import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.text.TextUtils
 import android.util.Size
@@ -18,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.view.ViewCompat
+import com.cutedog.app.R
 import kotlin.math.min
 
 /**
@@ -45,6 +47,10 @@ class PetBubbleView(context: Context) : FrameLayout(context) {
     private val eyebrow = TextView(context).apply {
         textSize = 12f
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        val paw = context.getDrawable(R.drawable.ic_notification)?.mutate()
+        paw?.setBounds(0, 0, dp(16f), dp(16f))
+        setCompoundDrawablesRelative(paw, null, null, null)
+        compoundDrawablePadding = dp(6f)
         ViewCompat.setAccessibilityHeading(this, true)
     }
     private val check = CheckBox(context).apply {
@@ -114,16 +120,26 @@ class PetBubbleView(context: Context) : FrameLayout(context) {
         }
     }
 
-    private fun dark() = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        applyTheme()
+    }
+
     private fun applyTheme() {
-        fillPaint.color = if (dark()) Color.rgb(32, 43, 35) else Color.rgb(255, 252, 243)
-        fillPaint.setShadowLayer(dp(7f).toFloat(), 0f, dp(2f).toFloat(), if (dark()) Color.argb(90, 0, 0, 0) else Color.argb(30, 47, 56, 37))
+        val colors = PetWindowColors.forConfig(resources.configuration)
+        // The pointer animates with the dog. Reuse these gradients until the window changes.
+        if (width > 0 && height > 0) {
+            fillPaint.shader = LinearGradient(0f, 0f, width * .35f, height.toFloat(),
+                colors.surface, null, Shader.TileMode.CLAMP)
+            borderPaint.shader = LinearGradient(0f, 0f, 0f, height.toFloat(),
+                colors.highlight, colors.rim, Shader.TileMode.CLAMP)
+        }
+        fillPaint.setShadowLayer(dp(7f).toFloat(), 0f, dp(2f).toFloat(), colors.bubbleShadow)
         borderPaint.strokeWidth = resources.displayMetrics.density
-        borderPaint.color = if (dark()) Color.rgb(82, 98, 82) else Color.rgb(219, 227, 210)
-        val accent = if (dark()) Color.rgb(235, 199, 151) else Color.rgb(132, 85, 43)
-        eyebrow.setTextColor(accent)
-        check.buttonTintList = ColorStateList.valueOf(accent)
-        check.setTextColor(if (dark()) Color.rgb(239, 242, 232) else Color.rgb(42, 57, 45))
+        eyebrow.compoundDrawableTintList = ColorStateList.valueOf(colors.caramel)
+        eyebrow.setTextColor(colors.accent)
+        check.buttonTintList = ColorStateList.valueOf(colors.accent)
+        check.setTextColor(colors.ink)
     }
 
     private fun applyPadding() {

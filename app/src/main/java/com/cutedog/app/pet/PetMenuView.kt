@@ -2,11 +2,12 @@ package com.cutedog.app.pet
 
 import android.content.Context
 import android.content.res.ColorStateList
-import android.graphics.Color
+import android.content.res.Configuration
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.os.Build
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
@@ -15,6 +16,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.view.ViewCompat
 import com.cutedog.app.R
 import com.cutedog.app.voice.OverlayVoiceController
 import kotlin.math.roundToInt
@@ -25,9 +27,11 @@ internal class PetMenuView(
     onAction: (String) -> Unit,
     voiceReady: () -> Boolean,
 ) : ScrollView(context) {
+    private val heading = TextView(context)
     private val mic = Button(context)
     private val status = TextView(context)
     private val stop = Button(context)
+    private val actions = mutableListOf<Button>()
     private var holding = false
     private val voice = OverlayVoiceController(context, onStatus = { status.text = it },
         voiceReady = voiceReady, onTurnEnd = {
@@ -38,23 +42,24 @@ internal class PetMenuView(
 
     init {
         isClickable = true
-        background = GradientDrawable().apply {
-            setColor(Color.rgb(255, 249, 241))
-            cornerRadius = dp(20).toFloat()
-        }
         clipToOutline = true
         val panel = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(10))
+            setPadding(dp(12), dp(8), dp(12), dp(12))
         }
-        panel.addView(TextView(context).apply {
+        panel.addView(heading.apply {
             text = "和${name}互动"
-            textSize = 20f
-            setTextColor(Color.rgb(61, 45, 36))
-            setPadding(dp(4), dp(3), dp(4), dp(9))
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_notification, 0, 0, 0)
+            compoundDrawablePadding = dp(7)
+            setPadding(dp(3), dp(2), dp(3), dp(8))
+            ViewCompat.setAccessibilityHeading(this, true)
         })
         mic.apply {
-            styleAction(this, primary = true)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_pet_microphone, 0, 0, 0)
+            setTypeface(typeface, Typeface.BOLD)
             setOnClickListener { if (holding) releaseMic(true) else pressMic() }
             setOnTouchListener { view, event ->
                 val inside = event.x in 0f..<view.width.toFloat() && event.y in 0f..<view.height.toFloat()
@@ -80,9 +85,9 @@ internal class PetMenuView(
         panel.addView(mic)
         status.apply {
             text = "松手发送，滑出取消"
-            setTextColor(Color.rgb(94, 81, 70))
-            textSize = 14f
-            setPadding(dp(6), dp(3), dp(6), dp(6))
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(5), dp(4), dp(5))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             maxLines = 4
             ellipsize = TextUtils.TruncateAt.END
@@ -91,7 +96,6 @@ internal class PetMenuView(
         stop.apply {
             text = "停止播放"
             visibility = View.GONE
-            styleAction(this)
             setOnClickListener { stopVoice(); status.text = "已停止语音。" }
         }
         panel.addView(stop)
@@ -100,14 +104,15 @@ internal class PetMenuView(
             for (action in pair) {
                 row.addView(Button(context).apply {
                     text = action.label
-                    styleAction(this)
+                    actions.add(this)
                     setOnClickListener { onAction(action.intent) }
-                }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(2), dp(3), dp(2), dp(3)) })
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) })
             }
             if (pair.size == 1) row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
             panel.addView(row)
         }
         addView(panel)
+        applyTheme(resources.configuration)
     }
 
     fun stopVoice() {
@@ -152,19 +157,45 @@ internal class PetMenuView(
         mic.contentDescription = "麦克风，按住说话，松手发送，滑出取消"
     }
 
-    private fun styleAction(button: Button, primary: Boolean = false) {
-        val fill = if (primary) 0xffffcfad.toInt() else 0xffffeddc.toInt()
-        val ink = if (primary) 0xff542d22.toInt() else 0xff4f382c.toInt()
-        val shape = GradientDrawable().apply { setColor(fill); cornerRadius = dp(16).toFloat() }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyTheme(newConfig)
+    }
+
+    private fun applyTheme(config: Configuration) {
+        val colors = PetWindowColors.forConfig(config)
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors.surface).apply {
+            cornerRadius = dp(22).toFloat()
+            setStroke(dp(1), colors.highlight)
+        }
+        heading.setTextColor(colors.ink)
+        heading.compoundDrawableTintList = ColorStateList.valueOf(colors.caramel)
+        status.setTextColor(colors.muted)
+        styleAction(mic, colors, primary = true)
+        styleAction(stop, colors)
+        actions.forEach { styleAction(it, colors) }
+    }
+
+    private fun styleAction(button: Button, colors: PetWindowColors, primary: Boolean = false) {
+        val shape = GradientDrawable(
+            if (primary) GradientDrawable.Orientation.TL_BR else GradientDrawable.Orientation.TOP_BOTTOM,
+            if (primary) colors.primary else colors.action
+        ).apply {
+            cornerRadius = dp(if (primary) 17 else 15).toFloat()
+            setStroke(dp(1), if (primary) colors.rim else colors.highlight)
+        }
+        val ripple = if (primary) colors.primaryRipple else colors.ripple
         button.backgroundTintList = null
-        button.background = RippleDrawable(ColorStateList.valueOf(0x417f4934), shape, null)
-        button.setTextColor(ink)
+        button.background = RippleDrawable(ColorStateList.valueOf(ripple), shape, null)
+        button.setTextColor(if (primary) colors.onPrimary else colors.ink)
+        button.textSize = if (primary) 16f else 15f
         button.minHeight = dp(48)
         button.isAllCaps = false
         button.setPadding(dp(10), dp(4), dp(10), dp(4))
-        if (primary) {
-            button.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_pet_microphone, 0, 0, 0)
-            button.setTypeface(button.typeface, Typeface.BOLD)
+        if (primary) button.compoundDrawableTintList = ColorStateList.valueOf(colors.onPrimary)
+        if (Build.VERSION.SDK_INT >= 28) {
+            button.outlineAmbientShadowColor = colors.buttonShadow
+            button.outlineSpotShadowColor = colors.buttonShadow
         }
     }
 

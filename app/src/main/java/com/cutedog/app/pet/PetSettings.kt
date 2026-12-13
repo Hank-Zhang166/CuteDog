@@ -47,8 +47,9 @@ class PetSettings(context: Context) {
         get() = p.getBoolean("pettingEnabled", true)
         set(v) { p.edit().putBoolean("pettingEnabled", v).apply() }
     var dragHoldMs: Int
-        get() = p.getInt("dragHoldMs", 450)
-        set(v) { p.edit().putInt("dragHoldMs", v.coerceIn(300, 900)).apply() }
+        get() = PetPress.holdTime(p.getInt("dragHoldMsV2", 0).takeIf { it != 0 },
+            p.getInt("dragHoldMs", PetPress.DEFAULT_HOLD))
+        set(v) { p.edit().remove("dragHoldMs").putInt("dragHoldMsV2", v.coerceIn(PetPress.MIN_HOLD, PetPress.MAX_HOLD)).apply() }
     var defaultX: Float
         get() = p.getFloat("defaultX", .85f)
         set(v) { p.edit().putFloat("defaultX", v.coerceIn(0f, 1f)).apply() }

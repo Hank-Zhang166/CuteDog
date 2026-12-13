@@ -10,14 +10,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import java.time.LocalDate
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -161,24 +167,49 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
             }
         }
     }
+    val colors = MaterialTheme.colorScheme
+    var showTools by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding().testTag("chat_screen")) {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            PawMark(Modifier.size(43.dp))
-            Spacer(Modifier.width(11.dp))
+        Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            PawMark(Modifier.size(44.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("和$name 聊聊", style = MaterialTheme.typography.titleLarge)
+                Text("和$name 聊聊", style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (busy) "耳朵竖起来啦…" else if (configured) "你的萨摩耶伙伴" else "连接模型后就能聊天",
-                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            TextButton(onClick = { showSettings = true }) { Text("设置") }
-            if (onClose != null) TextButton(onClick = onClose) { Text("收起聊天") }
+            if (onClose == null) {
+                TextButton(onClick = { showMemories = true }, modifier = Modifier.widthIn(min = 48.dp).testTag("chat_memories"),
+                    contentPadding = PaddingValues(horizontal = 6.dp)) { Text("记忆") }
+                TextButton(onClick = { showSettings = true }, modifier = Modifier.widthIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 6.dp)) { Text("设置") }
+            } else {
+                TextButton(onClick = onClose, contentPadding = PaddingValues(horizontal = 6.dp)) { Text("收起聊天") }
+            }
+            Box {
+                IconButton(onClick = { showTools = true }, modifier = Modifier.semantics { contentDescription = "更多聊天操作" }) {
+                    Text("···", style = MaterialTheme.typography.titleLarge, color = colors.primary)
+                }
+                DropdownMenu(expanded = showTools, onDismissRequest = { showTools = false }) {
+                    if (onClose != null) {
+                        DropdownMenuItem(text = { Text("记忆") }, onClick = { showTools = false; showMemories = true },
+                            modifier = Modifier.testTag("chat_memories"))
+                        DropdownMenuItem(text = { Text("设置") }, onClick = { showTools = false; showSettings = true })
+                    }
+                    DropdownMenuItem(text = { Text("导出") }, enabled = messages.isNotEmpty(),
+                        onClick = { showTools = false; exportChat() })
+                    DropdownMenuItem(text = { Text("清空聊天") }, enabled = messages.isNotEmpty(),
+                        onClick = { showTools = false; clearConfirm = true })
+                }
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { showMemories = true }, modifier = Modifier.testTag("chat_memories")) { Text("记忆") }
-            TextButton(onClick = exportChat, enabled = messages.isNotEmpty()) { Text("导出") }
-            TextButton(onClick = { clearConfirm = true }, enabled = messages.isNotEmpty()) { Text("清空聊天") }
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("chat_messages"), state = listState, contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("chat_messages"), state = listState,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (messages.isEmpty() && !busy) item {
                 SoftCard(Modifier.fillMaxWidth()) {
                     Text("和${name}打个招呼", style = MaterialTheme.typography.titleLarge)
@@ -238,13 +269,34 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
             Text(voiceStatus, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
             if (playback != null) TextButton(onClick = { stopPlayback(); voiceStatus = "" }) { Text("停止朗读") }
         }
-        Surface(color = MaterialTheme.colorScheme.surface) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
-                VoiceInputButton(!busy, onStart = { stopPlayback() }, onText = {
-                    input = it; voiceTurn = true; voiceStatus = "听写完成"; send()
-                }, onStatus = { voiceStatus = it }, onSetup = { showVoiceSettings = true })
-                OutlinedTextField(input, { input = it.take(8000) }, modifier = Modifier.weight(1f).testTag("chat_input"), placeholder = { Text("说给${name}听…") }, maxLines = 5, shape = RoundedCornerShape(23.dp), enabled = !busy)
-                Button(onClick = { send() }, enabled = input.isNotBlank() && !busy, modifier = Modifier.heightIn(min = 54.dp).testTag("chat_send"), shape = RoundedCornerShape(20.dp), contentPadding = PaddingValues(horizontal = 18.dp)) { Text("发送") }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp).creamCard(30.dp).padding(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+            VoiceInputButton(!busy, onStart = { stopPlayback() }, onText = {
+                input = it; voiceTurn = true; voiceStatus = "听写完成"; send()
+            }, onStatus = { voiceStatus = it }, onSetup = { showVoiceSettings = true })
+            BasicTextField(
+                value = input, onValueChange = { input = it.take(8000) }, maxLines = 5, enabled = !busy,
+                modifier = Modifier.weight(1f).testTag("chat_input").semantics { contentDescription = "发给${name}的消息" },
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                cursorBrush = SolidColor(colors.primary),
+                decorationBox = { editor ->
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart) {
+                        if (input.isEmpty()) Text("说给${name}听…", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                        editor()
+                    }
+                },
+            )
+            val canSend = input.isNotBlank() && !busy
+            Button(onClick = { send() }, enabled = canSend,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("chat_send")
+                    .then(if (canSend) Modifier.coffeeButton(24.dp) else Modifier),
+                shape = RoundedCornerShape(24.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = colors.onPrimary,
+                    disabledContainerColor = colors.surfaceVariant, disabledContentColor = colors.onSurfaceVariant),
+                contentPadding = PaddingValues(horizontal = 16.dp)) {
+                Text("发送")
             }
         }
     }
@@ -271,7 +323,8 @@ internal fun AiSettingsDialog(onDismiss: () -> Unit) {
         return
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.widthIn(max = 680.dp).fillMaxWidth().fillMaxHeight(.9f).padding(horizontal = 16.dp), shape = RoundedCornerShape(28.dp)) {
+        Surface(Modifier.widthIn(max = 680.dp).fillMaxWidth().fillMaxHeight(.9f).padding(horizontal = 16.dp).creamCard(28.dp),
+            shape = RoundedCornerShape(28.dp), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
             Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("连接你的模型", style = MaterialTheme.typography.headlineMedium)
                 OutlinedButton(onClick = { showDoubao = true }, modifier = Modifier.fillMaxWidth()) {
@@ -297,7 +350,10 @@ internal fun AiSettingsDialog(onDismiss: () -> Unit) {
                         if (key.isNotBlank()) settings.apiKey = key.trim()
                         onDismiss()
                     } catch (e: Exception) { error = e.message ?: "无法保存配置。" }
-                }, modifier = Modifier.fillMaxWidth()) { Text("保存配置") }
+                }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).coffeeButton(), shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimary)) {
+                    Text("保存配置")
+                }
                 if (hasKey) OutlinedButton(onClick = { runCatching { settings.apiKey = "" }.onSuccess { hasKey = false; key = "" }.onFailure { error = "无法清除密钥。" } }, modifier = Modifier.fillMaxWidth()) { Text("清除本机 API Key") }
                 TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("关闭") }
             }

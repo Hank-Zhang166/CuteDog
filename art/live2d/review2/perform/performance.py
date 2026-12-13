@@ -1,5 +1,6 @@
 """Face landmark surfaces and articulated tail for the original CuteDog illustration."""
 from pathlib import Path
+import skull
 import json, math, os
 import numpy as np
 import cv2
@@ -37,12 +38,7 @@ def remap(v,x,y):
 STAND=load('Stand')
 BASE=premul(STAND)
 class Face:
-    """Project the original painting on a shallow head surface around the neck.
-
-    The drawing stays in a single UV chart. Each eye and the nose have a locally
-    level surface, so yaw changes their relative positions without smearing them.
-    Only the ruff between the moving skull and the fixed shoulder takes up twist.
-    """
+    """One rigid skull from muzzle to eyes, with twist only in the neck ruff."""
     limits=(-12.,16.)
 
     def __init__(self):
@@ -55,24 +51,7 @@ class Face:
                            ix[:-1,:-1],ix[1:,1:],ix[1:,:-1]],axis=-1).reshape(-1,3)
 
     def position(self,coords,yaw):
-        x,y=coords[:,0],coords[:,1]
-        a=np.radians(yaw)
-        # Visible eye on the near cheek, partly visible eye on the far cheek.
-        depth=39+8*np.tanh((x-125)/35)-.11*(x-150)+.08*(y-145)
-        for cx,cy,rx,ry,z in [(89,170,21,17,56),(133,155,17,13,50),
-                              (108,150,13,12,46),(104,194,24,18,54),
-                              (138,91,16,17,29),(180,94,17,19,44)]:
-            r=np.hypot((x-cx)/rx,(y-cy)/ry)
-            w=1-smooth((r-.55)/1.10)
-            depth=depth*(1-w)+z*w
-        # Yaw about the neck, followed by a small coordinated ear/head tilt.
-        dx=x-172.;dy=y-211.
-        hx=np.cos(a)*dx+np.sin(a)*depth
-        roll=.16*a
-        ox=172.+np.cos(roll)*hx-np.sin(roll)*dy
-        oy=211.+np.sin(roll)*hx+np.cos(roll)*dy
-        ruff=smooth((272-y)/59)*smooth((270-x)/68)
-        return coords+np.stack([(ox-x)*ruff,(oy-y)*ruff],axis=1)
+        return np.column_stack(skull.position(coords[:,0], coords[:,1], yaw))
 
     def inverse(self,yaw):
         if not yaw:return X,Y

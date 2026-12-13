@@ -2,7 +2,6 @@ package com.cutedog.app.pet.animation
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.io.InputStream
 import java.util.concurrent.Executors
@@ -33,6 +32,7 @@ class BitmapFrameLoader(
     frameDigests: Map<String, String> = emptyMap(),
     verificationDependencies: Map<String, List<AssetDigest>> = emptyMap(),
     private val mirroredPaths: Set<String> = emptySet(),
+    contentAddressed: Boolean = false,
 ) : Closeable {
     private class Entry(val bitmap: Bitmap, var everDisplayed: Boolean = false)
     private val lock = Any()
@@ -42,6 +42,7 @@ class BitmapFrameLoader(
     private val errors = mutableMapOf<String, String>()
     private var pinned = emptySet<String>()
     private var decoding: String? = null
+    private var decodingGeneration = 0L
     private var working = false
     private var closed = false
     private var generation = 0L
@@ -56,6 +57,16 @@ class BitmapFrameLoader(
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "CuteDog-frame-decode").apply { isDaemon = true } }
     private val frameDigests = frameDigests.toMap()
     private val verificationDependencies = verificationDependencies.mapValues { it.value.toList() }
+    // In the compact APK, identical digests open the same immutable WebP. Share its
+    // decoded pixels across actions only if orientation matches. Bridge entries
+    // still have to verify their own anchor and terminal before becoming ready.
+    private val aliases: Map<String, String> = if (!contentAddressed) emptyMap() else buildMap {
+        val owners = HashMap<Pair<String, Boolean>, String>()
+        for ((path, digest) in frameDigests) {
+            if (path in verificationDependencies) continue
+            owners.putIfAbsent(digest to (path in mirroredPaths), path)?.let { put(path, it) }
+        }
+    }
     private val verifiedDependencies = mutableSetOf<AssetDigest>() // Decoder-thread only; APK assets are immutable.
     private val encoded = EncodedFrame()
     // Scratch is decoder-owned, at most 64 KiB at the released 512px resolution.
@@ -67,22 +78,26 @@ class BitmapFrameLoader(
         require(this.frameDigests.values.all(ClipIntegrity.SHA256::matches)) { "角色帧摘要格式无效" }
     }
 
+    private fun key(path: String) = aliases[path] ?: path
+    private fun pinKeys(paths: Set<String>) =
+        if (paths.none { it in aliases }) paths else paths.mapTo(mutableSetOf(), ::key)
+
     /** Returned pixels are read-only and valid while pinned. Renderer must not retain old frames. */
     fun ready(path: String): Bitmap? = synchronized(lock) {
-        cache[path]?.also { it.everDisplayed = true }?.bitmap
+        cache[key(path)]?.also { it.everDisplayed = true }?.bitmap
     }
-    fun isReady(path: String): Boolean = synchronized(lock) { path in cache }
+    fun isReady(path: String): Boolean = synchronized(lock) { key(path) in cache }
     fun readyAndPin(path: String, retainedPaths: Set<String>): Bitmap? = synchronized(lock) {
-        val entry = cache[path] ?: return@synchronized null
+        val entry = cache[key(path)] ?: return@synchronized null
         require(retainedPaths.size <= 3 && path in retainedPaths)
-        pinned = retainedPaths
+        pinned = pinKeys(retainedPaths)
         entry.everDisplayed = true
         entry.bitmap
     }
-    fun error(path: String): String? = synchronized(lock) { errors[path] }
+    fun error(path: String): String? = synchronized(lock) { errors[key(path)] }
     fun pin(paths: Set<String>) = synchronized(lock) {
         require(paths.size <= 3) { "只可固定当前及两个最近显示帧" }
-        pinned = paths
+        pinned = pinKeys(paths)
     }
     fun prefetch(paths: List<String>) = synchronized(lock) {
         if (closed) return@synchronized
@@ -90,12 +105,14 @@ class BitmapFrameLoader(
         desired.clear(); desired.addAll(pinned)
         // Protect the entire requested working set. A small cache must not evict its next frame
         // while decoding lower-priority lookahead and then endlessly decode it again.
-        for (path in paths.take(24)) {
+        for (index in 0 until minOf(24, paths.size)) {
             if (desired.size >= capacity) break
-            desired.add(path)
+            desired.add(key(paths[index]))
         }
         pending.clear()
-        desired.filterTo(pending) { it !in cache && it != decoding && it !in errors }
+        // A cancelled read cannot fill the new generation, even on a same-frame resume.
+        val inFlight = decoding.takeIf { decodingGeneration == generation }
+        desired.filterTo(pending) { it !in cache && it != inFlight && it !in errors }
         if (!working && pending.isNotEmpty()) {
             working = true
             worker.execute(::drain)
@@ -134,7 +151,6 @@ class BitmapFrameLoader(
         while (true) {
             val path: String
             val reuse: Entry?
-            val decodeGeneration: Long
             synchronized(lock) {
                 if (closed || pending.isEmpty()) { working = false; return }
                 path = pending.first()
@@ -146,7 +162,7 @@ class BitmapFrameLoader(
                     reuse = evict.value
                     cache.remove(evict.key)
                 }
-                pending.remove(path); decoding = path; decodeGeneration = generation
+                pending.remove(path); decoding = path; decodingGeneration = generation
             }
             var bitmap: Bitmap? = null
             var failure: String? = null
@@ -156,6 +172,9 @@ class BitmapFrameLoader(
                     verifiedDependencies += dependency
                 }
                 encoded.load(source.open(path), frameDigests[path])
+                // A new touch can supersede a speculative disk read. Let the new
+                // target start before spending CPU on the old decode and mirror.
+                if (dropIfObsolete(path, reuse)) continue
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 encoded.decode(bounds)
                 require(bounds.outWidth == width && bounds.outHeight == height) { "角色帧尺寸与清单不符" }
@@ -179,17 +198,31 @@ class BitmapFrameLoader(
                     decoded++
                     if (reuse != null) reused++
                 }
-                if (closed || failure != null || generation != decodeGeneration || (path !in desired && path !in pinned)) {
-                    bitmap?.let { release(Entry(it, reuse?.everDisplayed == true)) }
-                    if (reuse?.bitmap !== bitmap) reuse?.let(::release)
-                    allocated -= frameBytes
-                    discarded++
-                    if (failure != null) errors[path] = failure
+                if (!wanted(path) || failure != null) {
+                    discard(bitmap, reuse)
+                    if (failure != null && wanted(path)) errors[path] = failure
                 } else {
                     cache[path] = Entry(bitmap!!, reuse?.everDisplayed == true)
                 }
             }
         }
+    }
+
+    private fun wanted(path: String) = !closed && decodingGeneration == generation &&
+        (path in desired || path in pinned)
+
+    private fun dropIfObsolete(path: String, reuse: Entry?): Boolean = synchronized(lock) {
+        if (wanted(path)) return@synchronized false
+        decoding = null
+        discard(null, reuse)
+        true
+    }
+
+    private fun discard(bitmap: Bitmap?, reuse: Entry?) {
+        bitmap?.let { release(Entry(it, reuse?.everDisplayed == true)) }
+        if (reuse?.bitmap !== bitmap) reuse?.let(::release)
+        allocated -= frameBytes
+        discarded++
     }
 
     private fun reflect(bitmap: Bitmap) {
@@ -228,18 +261,22 @@ class BitmapFrameLoader(
     }
     // The decoder owns one reusable compressed buffer. Bounds and pixels always
     // come from the very same verified bytes, including when inBitmap is reused.
-    private class EncodedFrame : ByteArrayOutputStream(64 * 1024) {
-        private val block = ByteArray(8192)
+    private class EncodedFrame {
+        private var buf = ByteArray(96 * 1024)
+        private var count = 0
 
         fun load(input: InputStream, expected: String?) {
-            reset()
+            count = 0
             input.use { stream ->
                 while (true) {
-                    val n = stream.read(block)
+                    val n = if (count < buf.size) stream.read(buf, count, buf.size - count) else 0
                     if (n < 0) break
-                    if (n == 0) continue
-                    require(count <= ClipIntegrity.MAX_FRAME_BYTES - n)
-                    write(block, 0, n)
+                    if (n > 0) { count += n; continue }
+                    val extra = stream.read()
+                    if (extra < 0) break
+                    require(count < ClipIntegrity.MAX_FRAME_BYTES)
+                    if (count == buf.size) buf = buf.copyOf(minOf(buf.size * 2, ClipIntegrity.MAX_FRAME_BYTES))
+                    buf[count++] = extra.toByte()
                 }
             }
             if (expected != null) require(ClipIntegrity.sha256(buf, count) == expected) { "角色资源摘要不符" }

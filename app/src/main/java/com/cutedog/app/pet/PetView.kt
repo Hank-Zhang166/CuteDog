@@ -11,6 +11,7 @@ import java.lang.ref.WeakReference
 import java.time.LocalTime
 import kotlin.math.*
 import com.cutedog.app.pet.animation.FrameClipPlayer
+import com.cutedog.app.pet.animation.ClipHeading
 import com.cutedog.app.pet.animation.ClipPlaybackFrame
 import com.cutedog.app.pet.animation.AuthoredTravelAccumulator
 import com.cutedog.app.pet.animation.FrameScheduleGate
@@ -18,7 +19,7 @@ import com.cutedog.app.pet.animation.OverlayTravelPolicy
 import com.cutedog.app.pet.behavior.PetBrain
 import com.cutedog.app.pet.behavior.PetContext
 import com.cutedog.app.pet.behavior.GrowthStore
-import com.cutedog.app.R
+import com.cutedog.app.pet.PetPress.Drag
 
 /** Cached frame renderer and touch target for the floating dog. */
 class PetView(context: Context) : View(context) {
@@ -39,6 +40,7 @@ class PetView(context: Context) : View(context) {
     private var drawCount = 0L
     private var actualFrameChanges = 0L
     private var observedFrame: Pair<String?, Int>? = null
+    private var lastDecisionFrame: Pair<String?, Int>? = null
     private val diagnosticId = java.util.UUID.randomUUID().toString()
     private val memoryCallbacks = object : ComponentCallbacks2 {
         override fun onConfigurationChanged(newConfig: Configuration) = Unit
@@ -72,7 +74,7 @@ class PetView(context: Context) : View(context) {
     private val hostAllowsTravel: Boolean get() = authoredTravelAllowed && !touchActive && running && isShown && power.isInteractive && !settings.reducedMotion
     private val canAuthoredTravel: Boolean get() = hostAllowsTravel && authoredTravelInProgress && rigPlayer?.canTravel == true
     val behavior = PetBehavior()
-    var onDrag: ((Float, Float, Boolean) -> Unit)? = null
+    internal var onDrag: ((Drag, Float, Float) -> Unit)? = null
     var onAuthoredFrameCommitted: ((Int, Long) -> Unit)? = null
     var onAuthoredStepAllowed: ((Float, Long) -> Boolean)? = null
     var onAuthoredEntryAllowed: ((Float) -> Boolean)? = null
@@ -95,19 +97,19 @@ class PetView(context: Context) : View(context) {
     private var deferredBrainSeconds = 0f
     private val frameLifecycle = FrameScheduleGate()
     private val running: Boolean get() = frameLifecycle.running
-    private var downX = 0f; private var downY = 0f
-    private var lastX = 0f; private var lastY = 0f
-    private var downAt = 0L
-    private var dragged = false
+    private var press: PetPress? = null
+    private val holdFeedback = Runnable {
+        val contact = press ?: return@Runnable
+        if (!contact.stroking && contact.canDrag && !settings.locked && isShown && settings.haptics)
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
     var onInteractionMenu: (() -> Boolean)? = null
     private var secondTap = false
-    private var movedBeyondSlop = false
-    private var stroked = false
-    private var following = false
     private val pointerGaze = PointerGaze()
-    private val touchRegions by lazy { PetTouchRegions(resources.openRawResource(R.raw.pet_touch_regions)) }
+    private val coat = CoatRig()
+    private var smoothDrawing = false
     private var drawnFrame: ClipPlaybackFrame? = null
-    private var drawnWithGaze = false
+    private var drawnWithMesh = false
     private var pressedPart: PetPart? = null
     private var pendingPart: PetPart? = null
     private var lastTouchPart: PetPart? = null
@@ -120,6 +122,7 @@ class PetView(context: Context) : View(context) {
     private var lastTapY = 0f
     private val singleTap = Runnable {
         lastTap = 0
+        rigPlayer?.finishPreparation()
         pendingPart?.let(::clickPart)
         pendingPart = null
     }
@@ -129,6 +132,13 @@ class PetView(context: Context) : View(context) {
     private val frameClock = Choreographer.getInstance()
     private var authoredTick: Choreographer.FrameCallback? = null
     private val tick = Runnable { advanceFrame(SystemClock.uptimeMillis(), null) }
+    private fun wakeForContact() {
+        // Reuse the registered callback; do not leave a second scheduler running.
+        authoredTick?.let {
+            frameClock.removeFrameCallback(it)
+            frameClock.postFrameCallback(it)
+        }
+    }
     private val approveAuthoredTravel: (Double) -> Boolean = { fraction ->
         // The app's in-place animation preview has no moving system window. Overlay playback
         // requires permission for the complete measured step before either frame or window advances.
@@ -150,15 +160,24 @@ class PetView(context: Context) : View(context) {
             if (lastAuthoredFrameNanos == 0L) 0.0 else ((frameTimeNanos - lastAuthoredFrameNanos) / 1_000_000_000.0).coerceIn(0.0, .25)
         } else if (lastFrame == 0L) 0.0 else ((now - lastFrame) / 1000.0).coerceIn(0.0, .25)
         val delta = seconds.toFloat()
+        val wasResponding = coat.responding
+        coat.update(now / 1000.0)
+        if (wasResponding) needsInvalidate = true
         if (pointerGaze.step(delta)) needsInvalidate = true
         if (hasRigAssets) {
             val player = rigPlayer
             if (player != null) {
                 authoredStepSequence++
+                player.naturalTiming = !settings.reducedMotion
                 val frame = player.tick(seconds, approveAuthoredTravel, approveAuthoredEntry)
                 frame.rejectedTravelTarget?.let(brain::requestRejected)
                 if (frame.error != rigFrame?.error) needsInvalidate = true
                 rigFrame = frame
+                val clip = player.manifest?.clips?.get(frame.clipId)
+                smoothDrawing = clip != null && frame.bitmap != null && !frame.loading && !frame.travelBlocked &&
+                    frame.error == null && !settings.reducedMotion && !settings.lowPower && !power.isPowerSaveMode &&
+                    (clip.variantOf ?: clip.id) !in CoatRig.idleClips && coat.canAnimate(clip)
+                if (smoothDrawing) needsInvalidate = true
                 val frameKey = frame.clipId to frame.frameIndex
                 if (frame.bitmap != null && frameKey != observedFrame) {
                     actualFrameChanges++; observedFrame = frameKey; needsInvalidate = true
@@ -174,7 +193,9 @@ class PetView(context: Context) : View(context) {
                 if (stoppingForSpace && player.canonicalClipId == "stand") stoppingForSpace = false
                 // Waiting checks only touch the ready-frame cache; no battery query/behavior
                 // selection and no redundant drawing at every vsync while a decoder is busy.
-                if (!frame.loading && !frame.travelBlocked && frame.bitmap != null && frame.error == null && !stoppingForSpace) {
+                if (!frame.loading && !frame.travelBlocked && frame.bitmap != null && frame.error == null && !stoppingForSpace &&
+                    (frameKey != lastDecisionFrame || deferredBrainSeconds >= .1f)) {
+                    lastDecisionFrame = frameKey
                     val battery = context.getSystemService(android.os.BatteryManager::class.java)
                     val quiet = settings.activity == "quiet" || LocalTime.now().hour in 0..7 || LocalTime.now().hour >= 22
                     val situation = PetContext(LocalTime.now().hour, quiet || settings.reducedMotion, settings.activity,
@@ -204,7 +225,12 @@ class PetView(context: Context) : View(context) {
                 // Choreographer's timestamp and System.nanoTime share the monotonic timebase.
                 // Account for work already spent in this callback instead of drifting each deadline.
                 val elapsedSinceVsync = frameTimeNanos?.let { (System.nanoTime() - it).coerceAtLeast(0L) } ?: 0L
-                authoredTick?.let { frameClock.postFrameCallbackDelayed(it, rigPlayer?.nextFrameDelayMillis(elapsedSinceVsync) ?: 250L) }
+                val next = rigPlayer?.nextFrameDelayMillis(elapsedSinceVsync) ?: 250L
+                // A real contact wakes even a stationary dog immediately. Leave sleeping,
+                // power-limited and decoding views on their existing sample deadlines.
+                val delay = if (coat.responding || pointerGaze.active || smoothDrawing)
+                    min(next, (10L - elapsedSinceVsync / 1_000_000L).coerceAtLeast(0L)) else next
+                authoredTick?.let { frameClock.postFrameCallbackDelayed(it, delay) }
             }
             else postDelayed(tick, if (settings.reducedMotion || power.isPowerSaveMode || settings.lowPower) 100L
                 else if (behavior.state == PetBehavior.State.SLEEP) 83L else 33L)
@@ -228,9 +254,13 @@ class PetView(context: Context) : View(context) {
         if (hasRigAssets) {
             brain.interact(when (intent) { "pet" -> "head"; "toy" -> "ball"; else -> intent }, source)?.let { if (rigPlayer?.request(it) == false) brain.requestRejected(it) }
         } else behavior.react(when (intent) {
-            "nuzzle", "body" -> "cuddle"; "touch_head" -> "pet"; "touch_tail" -> "happy"; "touch_paw" -> "wave"; else -> intent
+            "nuzzle", "body", "touch_body" -> "cuddle"; "touch_head" -> "pet"; "touch_tail" -> "happy"; "touch_paw" -> "wave"; else -> intent
         })
-        audio.play(if (intent == "jump" || intent == "toy" || intent == "ball") "ball" else if (intent == "pet" || intent == "cuddle") "breath" else "paw")
+        audio.play(when (intent) {
+            "jump", "toy", "ball" -> "ball"
+            "pet", "cuddle", "touch_body", "touch_head" -> "breath"
+            else -> "paw"
+        })
         resume()
     }
     fun setAuthoredTravelAllowed(allowed: Boolean) {
@@ -260,7 +290,9 @@ class PetView(context: Context) : View(context) {
     fun consumeAuthoredTravelPixels(sign: Int): Float = authoredTravel.consume(sign,
         hostAllowsTravel, SystemClock.uptimeMillis())
     fun pause() {
+        cancelContact()
         pointerGaze.reset()
+        coat.cancel()
         frameLifecycle.pause(); touchActive = false; authoredTravel.clear(); authoredTravelAllowed = false
         removeCallbacks(tick); authoredTick?.let(frameClock::removeFrameCallback); authoredTick = null; removeCallbacks(singleTap); lastTap = 0; secondTap = false
         pendingPart = null; pressedPart = null
@@ -313,21 +345,31 @@ class PetView(context: Context) : View(context) {
             val frame = rigFrame
             val pixels = frame?.bitmap
             drawnFrame = frame
-            drawnWithGaze = false
+            drawnWithMesh = false
             if (pixels != null) {
                 val side = min(width, height).toFloat() * spatialDepth
                 source.set(0, 0, pixels.width, pixels.height)
                 dest.set((width - side) / 2, height - side, (width + side) / 2, height.toFloat())
+                val player = rigPlayer
+                val clip = player?.manifest?.clips?.get(frame.clipId)
+                val regions = player?.regions
+                if (clip != null && regions != null && !settings.reducedMotion && coat.canAnimate(clip)) {
+                    pointerGaze.position(dest.left, dest.top, side, clip.heading == ClipHeading.RIGHT,
+                        project = coat.projectGaze(clip))
+                    coat.pose(pointerGaze, regions, player.motion, clip, frame.frameIndex,
+                        if (smoothDrawing) player.progress else 0f, side)
+                    drawnWithMesh = true
+                }
                 // The whole-dog reference's planted paws meet the floor at y=428.
+                val lift = if (drawnWithMesh) coat.shadowLift else 0f
+                authoredShadow.alpha = (255 * (1f - .56f * lift)).roundToInt()
                 canvas.save()
                 canvas.translate(dest.left + side * (260f / 512f), dest.top + side * (428f / 512f))
-                canvas.scale(side * (202f / 512f), side * (9f / 512f))
+                canvas.scale(side * ((202f - 20f * lift) / 512f), side * ((9f + 4f * lift) / 512f))
                 canvas.drawCircle(0f, 0f, 1f, authoredShadow)
                 canvas.restore()
                 paint.alpha = 255
-                if (pointerGaze.active && frame.clipId in pointerPoses && !settings.reducedMotion) {
-                    pointerGaze.position(dest.left, dest.top, side, frame.clipId == "stand_right")
-                    drawnWithGaze = true
+                if (drawnWithMesh) {
                     canvas.drawBitmapMesh(pixels, pointerGaze.divisions, pointerGaze.divisions, pointerGaze.vertices, 0, null, 0, paint)
                 } else canvas.drawBitmap(pixels, source, dest, paint)
             } else if (frame?.error != null) {
@@ -373,9 +415,24 @@ class PetView(context: Context) : View(context) {
             canvas.drawBitmap(atlas, source, dest, paint)
         }
     }
+    internal fun cancelContact() {
+        val contact = press ?: return
+        press = null
+        removeCallbacks(holdFeedback)
+        secondTap = false
+        pressedPart = null
+        pointerGaze.release()
+        coat.release(SystemClock.uptimeMillis() / 1000.0)
+        touchActive = false
+        authoredTravel.clear()
+        if (contact.dragging) onDrag?.invoke(Drag.CANCEL, 0f, 0f)
+        parent?.requestDisallowInterceptTouchEvent(false)
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                cancelContact()
                 val gap = event.eventTime - lastTap
                 val nearPreviousTap = lastTap != 0L && gap in 0..ViewConfiguration.getDoubleTapTimeout().toLong()
                 val tapDistance = hypot(event.rawX - lastTapX, event.rawY - lastTapY)
@@ -386,56 +443,84 @@ class PetView(context: Context) : View(context) {
                 lastDownPart = hit
                 lastDownUsedEdge = hit == null && pendingPart != null && nearPreviousTap && tapDistance <= slop
                 pressedPart = hit ?: pendingPart?.takeIf { lastDownUsedEdge } ?: return false
-                touchActive = true; following = false; authoredTravel.clear()
-                downX = event.rawX; downY = event.rawY; lastX = downX; lastY = downY
-                downAt = event.eventTime; dragged = false; stroked = false
-                movedBeyondSlop = false
+                touchActive = true; authoredTravel.clear()
+                val contact = PetPress(event.rawX, event.rawY, event.eventTime, settings.dragHoldMs,
+                    slop, settings.pettingEnabled, onDrag != null && !settings.locked)
+                press = contact
+                if (contact.canDrag) {
+                    onDrag?.invoke(Drag.PRESS, 0f, 0f)
+                    requestUnbufferedDispatch(event)
+                    if (settings.haptics) postDelayed(holdFeedback,
+                        (contact.deadline - SystemClock.uptimeMillis()).coerceAtLeast(0))
+                }
                 secondTap = nearPreviousTap && tapDistance <= doubleTapSlop
                 if (lastTap != 0L) {
                     removeCallbacks(singleTap)
-                    if (secondTap) { lastTap = 0; pendingPart = null } else singleTap.run()
+                    if (secondTap) {
+                        rigPlayer?.finishPreparation()
+                        lastTap = 0; pendingPart = null
+                    } else singleTap.run()
                 }
+                if (!secondTap && hasRigAssets && !settings.reducedMotion) {
+                    val (u, v) = surfacePoint(event.x, event.y)
+                    coat.press(requireNotNull(hit), u, v, event.eventTime / 1000.0)
+                    wakeForContact()
+                } else coat.cancel()
                 brain.setAttentionTarget((event.x / max(1, width)).coerceIn(0f, 1f), (event.y / max(1, height)).coerceIn(0f, 1f))
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                val distance = hypot(event.rawX - downX, event.rawY - downY)
-                if (distance > slop) movedBeyondSlop = true
-                if ((dragged || distance > slop) && event.eventTime - downAt >= settings.dragHoldMs && !stroked && !settings.locked && onDrag != null) {
-                    if (!dragged && settings.haptics) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                    dragged = true
-                    pointerGaze.release()
-                    onDrag?.invoke(event.rawX - lastX, event.rawY - lastY, false)
-                } else if (!dragged && settings.pettingEnabled && distance > slop && event.eventTime - downAt < settings.dragHoldMs) {
-                    if (!stroked) { interact(if (pressedPart == PetPart.HEAD) "pet" else "body"); if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
-                    stroked = true
+                val contact = press ?: return true
+                val wasStroking = contact.stroking
+                val wasDragging = contact.dragging
+                contact.sample(event.rawX, event.rawY, event.eventTime)
+                if (contact.dragging) {
+                    if (!wasDragging) {
+                        coat.release(event.eventTime / 1000.0)
+                        pointerGaze.release()
+                    }
+                    onDrag?.invoke(Drag.MOVE, contact.dx, contact.dy)
+                    return true
                 }
-                if (stroked && !dragged && distance >= slop * 3f) {
+                if (contact.stroking && !wasStroking) {
+                    removeCallbacks(holdFeedback)
+                    pressedPart?.let { interact(it.strokeIntent) }
+                    if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+                if (contact.stroking && hypot(contact.dx, contact.dy) >= slop * 3f) {
                     val side = min(width, height).toFloat().coerceAtLeast(1f) * spatialDepth
                     val u = (event.x - (width - side) / 2f) / side
                     val v = (event.y - (height - side)) / side
                     brain.setAttentionTarget(u, v)
-                    if (!settings.reducedMotion) pointerGaze.target(u, v)
-                    if (!following) { following = true; react("finger_follow", PetBrain.InteractionSource.USER) }
+                    // The gaze follows the stroke without replacing the paw or tail action with stand.
+                    if (!settings.reducedMotion && (pressedPart == PetPart.HEAD || pressedPart == PetPart.BODY))
+                        pointerGaze.target(u, v)
                 }
-                lastX = event.rawX; lastY = event.rawY
                 return true
             }
-            MotionEvent.ACTION_POINTER_DOWN -> {
-                movedBeyondSlop = true
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
+                // Never let a second finger take over the original finger's anchor.
+                cancelContact()
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                val contact = press ?: return true
+                press = null
+                removeCallbacks(holdFeedback)
+                contact.sample(event.rawX, event.rawY, event.eventTime)
                 pointerGaze.release()
+                coat.release(event.eventTime / 1000.0)
                 touchActive = false; authoredTravel.clear()
-                if (dragged) onDrag?.invoke(0f, 0f, true)
-                else if (!stroked && !movedBeyondSlop && event.eventTime - downAt < settings.dragHoldMs) {
+                if (hasRigAssets) wakeForContact()
+                if (contact.dragging) onDrag?.invoke(Drag.DROP, contact.dx, contact.dy)
+                else if (contact.isTap(event.eventTime)) {
                     if (secondTap) onInteractionMenu?.invoke()
                     else {
                         lastTap = event.eventTime
                         pendingPart = pressedPart
-                        lastTapX = downX; lastTapY = downY
+                        lastTapX = contact.x; lastTapY = contact.y
+                        if (!settings.reducedMotion) rigPlayer?.prepareTouch()
                         postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout().toLong())
                     }
                 }
@@ -443,27 +528,31 @@ class PetView(context: Context) : View(context) {
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
             }
-            MotionEvent.ACTION_CANCEL -> { removeCallbacks(singleTap); lastTap = 0; secondTap = false; pendingPart = null; pressedPart = null; pointerGaze.release(); touchActive = false; authoredTravel.clear(); if (dragged) onDrag?.invoke(0f, 0f, true); parent?.requestDisallowInterceptTouchEvent(false); return true }
         }
         return super.onTouchEvent(event)
     }
+    private fun surfacePoint(x: Float, y: Float): Pair<Float, Float> {
+        val side = dest.width()
+        return if (drawnWithMesh) pointerGaze.sourceAt(x, y, dest.left, dest.top, side)
+            else ((x - dest.left) / side) to ((y - dest.top) / side)
+    }
+
     private fun partAt(x: Float, y: Float): PetPart? {
         if (!hasRigAssets) return PetPart.BODY
         val frame = drawnFrame ?: return null
         val pixels = frame.bitmap ?: return null
         if (!dest.contains(x, y)) return null
-        val side = dest.width()
-        val (u, v) = if (drawnWithGaze) pointerGaze.sourceAt(x, y, dest.left, dest.top, side)
-            else ((x - dest.left) / side) to ((y - dest.top) / side)
-        val part = touchRegions.at(frame.clipId, frame.frameIndex, u, v) ?: return null
+        val (u, v) = surfacePoint(x, y)
+        if (u !in 0f..<1f || v !in 0f..<1f) return null
         val pixel = pixels.getPixel((u * pixels.width).toInt(), (v * pixels.height).toInt())
-        return part.takeIf { Color.alpha(pixel) >= 65 }
+        if (Color.alpha(pixel) < 65) return null
+        return rigPlayer?.regions?.onCoat(frame.clipId, frame.frameIndex, u, v)
     }
 
     private fun clickPart(part: PetPart): Boolean {
         super.performClick()
         lastTouchPart = part
-        interact(part.intent ?: settings.tapAction)
+        interact(part.tapIntent(settings.tapAction))
         return true
     }
 
@@ -506,8 +595,6 @@ class PetView(context: Context) : View(context) {
     }
     companion object {
         private val MOVING_GESTURES = setOf("backstep", "chase", "jump", "land", "rebound", "slide_correct")
-        // The live neck projection replaces the recorded tracking path on an animated neutral base.
-        private val pointerPoses = setOf("stand", "stand_right", "breathe")
         private val STATIONARY_PROP_ACTIONS = setOf("play_ball", "treat")
         private var cachedAtlas = WeakReference<Bitmap>(null)
         private val attachedViews = mutableListOf<WeakReference<PetView>>()

@@ -62,7 +62,7 @@ class PackagedArtworkTest {
         for (old in listOf("tongue", "sad")) assertTrue(!director.request(old))
     }
 
-    @Test fun approvedChaseAndBallApproachRetainFramesCadenceAndTravel() {
+    @Test fun chaseAndGripRemainExactAndNewBallFlightUsesTheReviewedCourse() {
         val manifest = ClipManifest.parse(File(assets(), ClipManifest.ASSET_PATH).readText(), ReleasedArtwork.REQUIRED_ACTIONS)
         val reference = mapOf(
             "chase" to "76d01cb2c1d237855344669682658c5eb6fd7eddcc581b4e1ac0527e538bfa22",
@@ -77,8 +77,13 @@ class PackagedArtworkTest {
         val ball = manifest.clips.getValue("play_ball")
         assertEquals(24, ball.fps)
         assertEquals(146, ball.frameSha256.size)
-        val outsideGrip = ball.frameSha256.filterIndexed { index, _ -> index !in 62..98 }
-        val course = ClipIntegrity.canonicalJson(listOf(outsideGrip, ball.projectedTravel))
-        assertEquals("45bd40fcb06515bafebd84a5d32ec150d86f17aea081ce3fc4bae9af353ddc45", ClipIntegrity.sha256(course.toByteArray(Charsets.UTF_8)))
+        // The grip is identical to the previous drawing. Free flight and the
+        // nose tap now follow the contact-checked trajectory in play/verify.py.
+        fun snapshot(frames: List<String>) = ClipIntegrity.sha256(
+            ClipIntegrity.canonicalJson(listOf(frames, ball.projectedTravel)).toByteArray(Charsets.UTF_8))
+        assertEquals("5dc25e3027c048f492253e6fbb9f872053717e1326eb6ef81b47d9274f637267",
+            snapshot(ball.frameSha256.slice(66..90)))
+        assertEquals("d7313ad4dcac94c2360f090be426d514b2350eea68fffafd68b31e04a783a873",
+            snapshot(ball.frameSha256))
     }
 }

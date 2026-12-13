@@ -10,7 +10,11 @@
 
 挠耳使用同侧后爪三次触到耳根，再放回原坐姿，全程 83 个区间。打哈欠以 64 个区间逐渐张嘴、闭合，脚和臀部留在原处。[挠耳轨迹](../perform/scratch-tip-track.json) · [哈欠可编辑模型](../perform/editor/Yawn.cmo3)
 
-整理毛发先坐下，低头把嘴送到肩毛，沿毛向梳理两次，再坐直起身，手机版共 125 个区间。日常移动提供走路和慢跑。玩球共 146 个区间，其中第 62–98 帧用上、下唇遮挡玩具。其余 109 帧、独立 30 区间左右追逐、全程 24 Hz 节奏和位移均有回归检查。[理毛可编辑模型](../play/groom-rig/Grooming.cmo3)
+整理毛发先坐下，低头把嘴送到肩毛，沿毛向梳理两次，再坐直起身，手机版共 125 个区间。走路和慢跑的肩、髋位置随承重脚变化，脚掌按原行程落地。[理毛可编辑模型](../play/groom-rig/Grooming.cmo3)
+
+玩球的 146 个区间按 24 Hz 播放，帧号从 0 开始。第 26 帧鼻尖顶球，第 62–95 帧嘴部接触，第 96 帧球离开口鼻。落地和反弹采用同一重力加速度。[逐帧检查](../play/verify.py)核对碰撞、嘴部遮挡、松口间距及落地时刻。独立追球动作仍使用原有左右各 30 帧。
+
+`motion_matte.py` 从同一批原始姿态取样，修复遮挡区和毛边。生成器保留静止端点、起跳与落地的公共帧、相位恢复段。左右看、张望和好奇沿用 Cubism 角度曲线，由 [skull.py](../perform/skull.py) 统一计算眼睛、鼻子和下巴的位姿。Android 只对适合的小动作在两张原画间补充一次整体头部转动。
 
 道具由 800×512 的作者场景重新取景到 512×512 的移动画幅。球的来去和勺柄可以穿过画面边界，狗和道具接触保持在画内。“玩球”的追逐由取景跟随处理，因此手机悬浮窗在该动作中保持原位。作者轨道保存实际世界坐标。
 
@@ -28,6 +32,13 @@
 ```sh
 python art/live2d/review2/integration/native_tail_exits.py REVIEW/perform/native EXITS --core CUBISM_APP --classes CORE_CLASSES
 python art/live2d/review2/integration/build_library.py --review REVIEW --base BASE --base-bake BASE_BAKE --head REVIEW/perform/native --exits EXITS --output STAGE
+```
+
+更新 `app/src/main/assets/pet3d` 后，重新生成与清单对应的头部位移和触摸区域。
+
+```sh
+python art/live2d/review2/integration/measure_motion.py
+python art/live2d/review2/integration/touch_regions.py
 ```
 
 Python 需要 NumPy、SciPy、Pillow、OpenCV 和 ModernGL。Android 构建的编码依赖见 `scripts/artwork-requirements.txt`，安装包支持离线随机读取任意帧。模拟器覆盖范围见[设备验收](../../../../docs/interaction-review.md)。

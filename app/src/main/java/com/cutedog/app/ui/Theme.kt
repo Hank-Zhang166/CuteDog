@@ -1,47 +1,100 @@
 package com.cutedog.app.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF376A58), onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0EDE3), onPrimaryContainer = Color(0xFF244B3C),
-    secondary = Color(0xFF947452), secondaryContainer = Color(0xFFF2E7D6),
-    background = Color(0xFFFAF8F2), onBackground = Color(0xFF2E352E),
-    surface = Color(0xFFFFFEFA), onSurface = Color(0xFF2E352E),
-    surfaceVariant = Color(0xFFF1EEE6), onSurfaceVariant = Color(0xFF777B71),
-    outline = Color(0xFFC5C8BC), outlineVariant = Color(0xFFE8E9DF),
-    error = Color(0xFFAB4848), errorContainer = Color(0xFFF9E5DF)
+    primary = Color(0xFF70432D), onPrimary = Color(0xFFFFFAF4),
+    primaryContainer = Color(0xFFF2E3D2), onPrimaryContainer = Color(0xFF502F1D),
+    secondary = Color(0xFF895634), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFF4E6D6), onSecondaryContainer = Color(0xFF633B23),
+    tertiary = Color(0xFF94592C), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFF8DFC4), onTertiaryContainer = Color(0xFF5C3319),
+    background = Color(0xFFFAF5ED), onBackground = Color(0xFF39261C),
+    surface = Color(0xFFFFFCF8), onSurface = Color(0xFF39261C),
+    surfaceVariant = Color(0xFFF3E9DF), onSurfaceVariant = Color(0xFF786153),
+    surfaceDim = Color(0xFFEBDED3), surfaceBright = Color(0xFFFFFDFA),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFFFFAF4),
+    surfaceContainer = Color(0xFFFAF1E7), surfaceContainerHigh = Color(0xFFF6EDE3),
+    surfaceContainerHighest = Color(0xFFEEE1D5), surfaceTint = Color(0xFF70432D),
+    outline = Color(0xFFA38A76), outlineVariant = Color(0xFFE9DBCC),
+    inverseSurface = Color(0xFF41291E), inverseOnSurface = Color(0xFFFFF7EE), inversePrimary = Color(0xFFFFD0A7),
+    error = Color(0xFFA03F28), errorContainer = Color(0xFFFFE6DC),
+    onError = Color.White, onErrorContainer = Color(0xFF712615)
 )
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF9FCDB4), onPrimary = Color(0xFF163C2D),
-    primaryContainer = Color(0xFF294B3D), onPrimaryContainer = Color(0xFFD0EDDB),
-    secondary = Color(0xFFDFC4A3), secondaryContainer = Color(0xFF514334),
-    background = Color(0xFF191E1B), onBackground = Color(0xFFE7E9DF),
-    surface = Color(0xFF222924), onSurface = Color(0xFFE7E9DF),
-    surfaceVariant = Color(0xFF303830), onSurfaceVariant = Color(0xFFB2BBAF),
-    outline = Color(0xFF73806F), outlineVariant = Color(0xFF3B463D)
+    primary = Color(0xFFF1C099), onPrimary = Color(0xFF3C2519),
+    primaryContainer = Color(0xFF583B2A), onPrimaryContainer = Color(0xFFFFE6D4),
+    secondary = Color(0xFFE7B890), onSecondary = Color(0xFF3A2213),
+    secondaryContainer = Color(0xFF4D372A), onSecondaryContainer = Color(0xFFFFE6D4),
+    tertiary = Color(0xFFF2BD89), onTertiary = Color(0xFF3C2519),
+    tertiaryContainer = Color(0xFF583725), onTertiaryContainer = Color(0xFFFFE5CE),
+    background = Color(0xFF211913), onBackground = Color(0xFFFCF1E5),
+    surface = Color(0xFF30241D), onSurface = Color(0xFFFCF1E5),
+    surfaceVariant = Color(0xFF40332A), onSurfaceVariant = Color(0xFFD4BEAB),
+    surfaceDim = Color(0xFF201813), surfaceBright = Color(0xFF483830),
+    surfaceContainerLowest = Color(0xFF1A120E), surfaceContainerLow = Color(0xFF291F19),
+    surfaceContainer = Color(0xFF342820), surfaceContainerHigh = Color(0xFF3A2C24),
+    surfaceContainerHighest = Color(0xFF48372B), surfaceTint = Color(0xFFE9BD96),
+    outline = Color(0xFFAB907C), outlineVariant = Color(0xFF594536),
+    inverseSurface = Color(0xFFFFF5EC), inverseOnSurface = Color(0xFF38261D), inversePrimary = Color(0xFF70432D),
+    error = Color(0xFFFFB49D), errorContainer = Color(0xFF602B1D), onErrorContainer = Color(0xFFFFE6DC)
 )
+
+@Composable
+internal fun Modifier.creamCard(radius: Dp = 22.dp): Modifier {
+    val scheme = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(radius)
+    val dark = scheme.surface.luminance() < .35f
+    val warm = if (dark) Color.Black else Color(0xFF8C5D38)
+    val edge = if (dark) Color.White.copy(alpha = .13f) else Color.White
+    return shadow(7.dp, shape, clip = false, ambientColor = warm.copy(alpha = .44f), spotColor = warm.copy(alpha = .38f))
+        .clip(shape)
+        .background(Brush.linearGradient(listOf(scheme.surfaceBright, scheme.surface, scheme.surfaceContainerLow)))
+        .border(1.dp, Brush.verticalGradient(listOf(edge, scheme.outlineVariant.copy(alpha = .45f))), shape)
+}
+
+@Composable
+internal fun Modifier.coffeeButton(radius: Dp = 18.dp): Modifier {
+    val shape = RoundedCornerShape(radius)
+    val c = MaterialTheme.colorScheme.primary
+    return shadow(6.dp, shape, clip = false, ambientColor = Color(0x80654A31), spotColor = Color(0x99674126))
+        .clip(shape)
+        .background(Brush.linearGradient(listOf(lerp(c, Color.White, .14f), c, lerp(c, Color.Black, .12f))))
+        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .26f), Color.Transparent)), shape)
+}
 
 @Composable
 fun CuteDogTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
+        shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp),
+            large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(28.dp)),
         typography = Typography(
-            headlineLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 39.sp),
-            headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 25.sp, lineHeight = 34.sp),
+            headlineLarge = TextStyle(fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 39.sp),
+            headlineMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 26.sp, lineHeight = 34.sp),
             titleLarge = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 29.sp),
             titleMedium = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 16.sp, lineHeight = 24.sp),
             bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 26.sp),
-            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 23.sp),
+            bodyMedium = TextStyle(fontSize = 14.sp, lineHeight = 22.sp),
             labelLarge = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
-            labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 16.sp)
+            labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
         ),
         content = content
     )

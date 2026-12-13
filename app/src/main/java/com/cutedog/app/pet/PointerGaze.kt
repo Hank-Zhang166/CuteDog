@@ -13,24 +13,11 @@ internal class PointerGaze {
     private val stride = divisions + 1
     val vertices = FloatArray(stride * stride * 2)
 
-    private data class SurfacePoint(val x: Float, val y: Float, val depth: Float, val neckWeight: Float)
-    private data class Feature(val x: Float, val y: Float, val rx: Float, val ry: Float, val depth: Float)
-    // The feature depths and neck pivot use the 512px drawing coordinates from performance.py / Face.
-    private val features = listOf(
-        Feature(89f, 170f, 21f, 17f, 56f), Feature(133f, 155f, 17f, 13f, 50f),
-        Feature(108f, 150f, 13f, 12f, 46f), Feature(104f, 194f, 24f, 18f, 54f),
-        Feature(138f, 91f, 16f, 17f, 29f), Feature(180f, 94f, 17f, 19f, 44f),
-    )
+    private class SurfacePoint(val x: Float, val y: Float, val neckWeight: Float)
     private val surface = Array(stride * stride) { index ->
         val x = (index % stride) * 512f / divisions
         val y = (index / stride) * 512f / divisions
-        var depth = 39f + 8f * tanh((x - 125f) / 35f) - .11f * (x - 150f) + .08f * (y - 145f)
-        for (feature in features) {
-            val radius = hypot((x - feature.x) / feature.rx, (y - feature.y) / feature.ry)
-            val weight = 1f - smooth((radius - .55f) / 1.10f)
-            depth += (feature.depth - depth) * weight
-        }
-        SurfacePoint(x, y, depth, smooth((272f - y) / 59f) * smooth((270f - x) / 68f))
+        SurfacePoint(x, y, smooth((320f - y) / 96f) * smooth((280f - x) / 88f))
     }
 
     private var targetYaw = 0f
@@ -57,20 +44,32 @@ internal class PointerGaze {
         return true
     }
 
-    fun position(left: Float, top: Float, side: Float, mirrored: Boolean = false) {
+    fun position(left: Float, top: Float, side: Float, mirrored: Boolean = false) =
+        position(left, top, side, mirrored, project = true)
+
+    fun position(left: Float, top: Float, side: Float, mirrored: Boolean, project: Boolean) {
+        if (!project || !active) {
+            val step = side / divisions
+            for (i in surface.indices) {
+                vertices[2*i] = left + (i % stride) * step
+                vertices[2*i + 1] = top + (i / stride) * step
+            }
+            return
+        }
         val angle = if (mirrored) -yaw else yaw
-        val cy = cos(angle); val sy = sin(angle)
-        val cp = cos(pitch); val sp = sin(pitch)
-        val cr = cos(.16f * angle); val sr = sin(.16f * angle)
+        // One pivot for the skull, including the far eye, nose and lower jaw.
+        // Only the ruff stretches. A separate depth per feature pinches the muzzle.
+        val roll = .14f * angle - .28f * pitch
+        val cr = cos(roll) - 1f
+        val sr = sin(roll)
+        val reach = 49f * sin(angle)
+        val lift = 47f * sin(pitch)
         val scale = side / 512f
         for ((i, point) in surface.withIndex()) {
-            val dx = point.x - 172f
-            val dy = point.y - 211f
-            val hx = cy * dx + sy * point.depth
-            val hz = -sy * dx + cy * point.depth
-            val hy = cp * dy + sp * hz
-            val offsetX = (cr * hx - sr * hy - dx) * point.neckWeight
-            val offsetY = (sr * hx + cr * hy - dy) * point.neckWeight
+            val dx = point.x - 148f
+            val dy = point.y - 170f
+            val offsetX = (reach + cr * dx - sr * dy) * point.neckWeight
+            val offsetY = (lift + sr * dx + cr * dy) * point.neckWeight
             val column = i % stride
             val index = if (mirrored) i - column + divisions - column else i
             val px = if (mirrored) 512f - point.x - offsetX else point.x + offsetX

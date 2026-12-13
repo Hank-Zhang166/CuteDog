@@ -253,15 +253,26 @@ class ReviewedPetDeviceTest {
             }
             return requireNotNull(point)
         }
-        fun dragVertically() {
+        fun dragVertically(checkTracking: Boolean = false) {
             val box = bounds()
             val (x,y) = bodyPoint(preferCenter = true)
             val dy = if (y > context.resources.displayMetrics.heightPixels / 2f) -box.height() * .45f else box.height() * .45f
             val down = SystemClock.uptimeMillis()
             sendTouch(MotionEvent.ACTION_DOWN, down, x, y)
-            SystemClock.sleep(settings.dragHoldMs + 100L)
-            for (i in 1..6) sendTouch(MotionEvent.ACTION_MOVE, down, x, y + dy * i / 6f)
+            SystemClock.sleep(settings.dragHoldMs + 24L)
+            for (i in 1..5) {
+                val offset = dy * i / 6f
+                sendTouch(MotionEvent.ACTION_MOVE, down, x, y + offset)
+                if (checkTracking && (i == 1 || i == 5)) {
+                    await("Window did not match finger displacement $offset before release", 1500) {
+                        kotlin.math.abs(bounds().top - box.top - offset) <= 3f
+                    }
+                }
+            }
             sendTouch(MotionEvent.ACTION_UP, down, x, y + dy)
+            if (checkTracking) await("UP did not apply the final displacement", 1500) {
+                kotlin.math.abs(bounds().top - box.top - dy) <= 3f
+            }
         }
         fun waitForClip(clip: String) {
             await("The installed floating player did not display $clip", 30_000) {
@@ -444,9 +455,10 @@ class ReviewedPetDeviceTest {
                     }
                     val current = requireNotNull(snapshot())
                     val initial = growth.snapshot().interactions
-                    // Both coordinates remain on the same side of the painted outline in all 96 frames.
+                    // At y=145 the idle alpha edge is x=103..105 across all 96 frames.
+                    // Leave room for the cheek to lean toward the first press before the second.
                     val cheek = screenPoint(current,110/512f,145/512f)
-                    val outside = screenPoint(current,100/512f,145/512f)
+                    val outside = screenPoint(current,93/512f,145/512f)
                     assertTrue("The second press must be within the real device touch slop",
                         kotlin.math.hypot(cheek.first-outside.first,cheek.second-outside.second) <= ViewConfiguration.get(context).scaledTouchSlop)
                     for ((index,point) in listOf(cheek,outside).withIndex()) {
@@ -472,6 +484,8 @@ class ReviewedPetDeviceTest {
                 if (scene == InteractionScene.BODY_PARTS) {
                     val initial = growth.snapshot().interactions
                     val cases = listOf(Triple("HEAD", .27f to .31f, "pet_head"),
+                        Triple("BODY", 262/512f to 260/512f,
+                            if (settings.tapAction == "wave") "wave" else "cuddle"),
                         Triple("PAW", .37f to .77f, "wave"), Triple("TAIL", .68f to .30f, "tail_wag"))
                     for ((index, testCase) in cases.withIndex()) {
                         waitForGrowthDebounce()
@@ -617,7 +631,7 @@ class ReviewedPetDeviceTest {
                     settings.locked = false
                     SystemClock.sleep(400)
                     val unlockedTop = bounds().top
-                    dragVertically()
+                    dragVertically(checkTracking = true)
                     await("Long press and movement did not move the unlocked dog", 4000) {
                         kotlin.math.abs(bounds().top - unlockedTop) >= 24
                     }

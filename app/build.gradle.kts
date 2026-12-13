@@ -41,8 +41,8 @@ android {
         applicationId = "com.cutedog.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.2.1-preview.7"
+        versionCode = 10
+        versionName = "0.2.1-preview.8"
         buildConfigField("boolean", "LEGACY_SPEECH", bundleLegacySpeech.toString())
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

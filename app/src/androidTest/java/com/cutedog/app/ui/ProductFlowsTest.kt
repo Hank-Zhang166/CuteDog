@@ -15,6 +15,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.cutedog.app.MainActivity
 import com.cutedog.app.chat.ChatRepository
 import com.cutedog.app.data.ReminderRepository
+import com.cutedog.app.life.DateBook
+import com.cutedog.app.life.ItemStore
 import com.cutedog.app.reminder.ReminderScheduler
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -66,12 +68,97 @@ class ProductFlowsTest {
         compose.onNodeWithTag("nav_0").performClick()
         compose.onNodeWithTag("home_screen").assertIsDisplayed()
         compose.onNodeWithTag("nav_1").performClick()
+        compose.onNodeWithTag("life_hub").assertIsDisplayed()
+        compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminders_screen").assertIsDisplayed()
         compose.onNodeWithTag("nav_2").performClick()
         compose.onNodeWithTag("chat_input").assertIsDisplayed()
         compose.onNodeWithTag("nav_3").performClick()
         compose.onNodeWithTag("pet_settings_screen").assertIsDisplayed()
         compose.onNodeWithTag("pet_regions").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun photoIsReadableAfterTheCameraFileAndDraftAreGone() {
+        val store = ItemStore.get(context)
+        val id = UUID.randomUUID().toString()
+        val camera = store.cameraUri(id)
+        var draft: String? = null
+        try {
+            val original = android.graphics.BitmapFactory.decodeResource(context.resources, com.cutedog.app.R.drawable.life_icons)
+            try {
+                requireNotNull(context.contentResolver.openOutputStream(camera)).use {
+                    assertTrue(original.compress(android.graphics.Bitmap.CompressFormat.JPEG, 96, it))
+                }
+            } finally { original.recycle() }
+            draft = store.prepare(camera)
+            store.discardCamera(id)
+            store.save(id, prefix, "书桌", false, draft)
+            store.discardDraft(draft)
+            store.save(id, prefix, "抽屉", true, null)
+            val preview = requireNotNull(store.photo(id, null, 192))
+            assertTrue(preview.width in 1..192 && preview.height in 1..192)
+            preview.recycle()
+            store.save(id, prefix, "抽屉", false, null)
+            assertNull(store.photo(id, null, 192))
+        } finally {
+            store.discardDraft(draft)
+            store.discardCamera(id)
+            store.delete(id)
+        }
+    }
+
+    @Test fun dailyToolsKeepTheirRecordsAcrossNavigation() {
+        val dates = DateBook(context)
+        val choices = context.getSharedPreferences("daily_choices", 0)
+        val store = ItemStore.get(context)
+        assumeTrue("Use an empty daily library", dates.cycles.isEmpty() && dates.marks.isEmpty() &&
+            !dates.gentleReminder && choices.all.isEmpty() && store.list().isEmpty())
+        val name = fixture("钥匙")
+        fun open(key: String) {
+            compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("life_$key").performScrollTo().performClick()
+            compose.onNodeWithTag("page_$key").assertIsDisplayed()
+        }
+        fun tap(label: String) = compose.onNodeWithText(label).performClick()
+        try {
+            open("cycle")
+            tap("今天开始")
+            compose.onNodeWithText("经期第 1 天").assertExists()
+            tap("今天结束")
+            assertNotNull(dates.cycles.single().end)
+            compose.onNodeWithTag("life_back").performClick()
+            compose.onNodeWithTag("life_hub").assertIsDisplayed()
+            open("anniversary")
+            tap("＋ 记一个日子")
+            compose.onAllNodes(hasSetTextAction())[0].performTextInput(prefix)
+            compose.onAllNodes(hasSetTextAction())[1].performTextInput(fixture("信"))
+            tap("保存")
+            compose.onNodeWithText(fixture("信")).assertExists()
+            open("items")
+            tap("记位置")
+            compose.onNodeWithText("物品").performTextInput(name)
+            compose.onNodeWithText("放在哪里").performTextInput("蓝色抽屉")
+            tap("保存位置")
+            compose.waitUntil(5000) { store.list().any { it.name == name } }
+            open("checklist")
+            tap("手机")
+            tap("一键重置")
+            tap("撤销重置")
+            open("food")
+            tap("让糯米抽一个")
+            compose.waitUntil(5000) { compose.onAllNodesWithText("换一个").fetchSemanticsNodes().isNotEmpty() }
+            open("items")
+            compose.waitUntil(5000) { compose.onAllNodesWithText(name).fetchSemanticsNodes().size == 1 }
+            open("anniversary")
+            compose.onNodeWithText(fixture("信")).assertExists()
+            open("cycle")
+            compose.onNodeWithText("今天已结束").assertExists()
+        } finally {
+            dates.cycles = emptyList()
+            dates.marks = emptyList()
+            choices.edit().remove("menus").remove("bags").apply()
+            store.list().filter { it.name == name }.forEach { store.delete(it.id) }
+        }
     }
 
     @Test fun createSearchCompleteUndoAndDeleteReminder() = captureReminderFailure {
@@ -126,6 +213,7 @@ class ProductFlowsTest {
 
     @Test fun recreationDuringNewSaveDoesNotInsertTwice() {
         compose.onNodeWithTag("nav_1").performClick()
+        compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminder_new").performClick()
         compose.onNodeWithTag("reminder_title").performTextInput(fixture("只保存一次"))
         compose.onNodeWithTag("reminder_save").performClick()
@@ -168,6 +256,7 @@ class ProductFlowsTest {
             compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
             compose.waitUntil(10000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
             compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("life_memo").performClick()
             compose.onNodeWithTag("reminder_new").assertIsDisplayed().performClick()
             compose.onNodeWithTag("reminder_title").performTextInput(fixture("大字与横屏可编辑"))
             compose.onNodeWithTag("reminder_save").assertIsDisplayed().performClick()
@@ -183,6 +272,7 @@ class ProductFlowsTest {
             compose.waitUntil(5000) { memories().any { it.text == fixture("大字横屏记忆") } }
             compose.onNodeWithText("关闭").performClick()
             compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("life_memo").performClick()
             compose.onNodeWithTag("reminders_list").performScrollToNode(hasTestTag("reminder_delivery"))
             compose.onNodeWithTag("reminder_delivery").performScrollTo().performClick()
             compose.onNodeWithTag("delivery_list").performScrollToNode(hasTestTag("delivery_retry"))
@@ -197,6 +287,7 @@ class ProductFlowsTest {
     private fun createReminder(label: String) {
         val title = fixture(label)
         compose.onNodeWithTag("nav_1").performClick()
+        compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminder_new").performClick()
         compose.onNodeWithTag("reminder_title").performTextInput(title)
         compose.onNodeWithTag("reminder_save").performClick()

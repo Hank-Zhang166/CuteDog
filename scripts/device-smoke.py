@@ -21,6 +21,9 @@ import uuid
 import xml.etree.ElementTree as ET
 
 PACKAGE = "com.cutedog.app"
+# In-place upgrades exercise two UI generations on the same emulator.
+MEMO_TAB = ("日常", "备忘录", "事项")
+MEMO_ADD = ("新建", "＋ 新建")
 
 
 def file_sha256(path):
@@ -72,9 +75,10 @@ class Device:
         return ET.fromstring(raw[start:])
 
     def find(self, text, contains=False, tree=None):
+        labels = text if isinstance(text, tuple) else (text,)
         for node in (tree if tree is not None else self.tree()).iter("node"):
             values = [node.get("text", ""), node.get("content-desc", "")]
-            if any((text in value if contains else text == value) for value in values):
+            if any((label in value if contains else label == value) for label in labels for value in values):
                 return node
         return None
 
@@ -125,6 +129,11 @@ class Device:
         time.sleep(.8)
 
     def tap(self, text):
+        if text == MEMO_TAB:
+            hub = self.find("日常")
+            if hub is not None:
+                self.tap_node(hub)
+                text = "备忘录"
         self.tap_node(self.wait_text(text))
 
     def scroll_to(self, text):
@@ -441,8 +450,8 @@ def main():
 
     def upgrade():
         device.launch()
-        device.tap("事项")
-        device.tap("＋ 新建")
+        device.tap(MEMO_TAB)
+        device.tap(MEMO_ADD)
         device.wait_text("记一件小事")
         device.edit(0, upgrade_title)
         device.edit(1, upgrade_details)
@@ -467,7 +476,7 @@ def main():
         if before_uid != after_uid:
             raise AssertionError("Application UID changed during supposed in-place upgrade")
         device.launch()
-        device.tap("事项")
+        device.tap(MEMO_TAB)
         device.wait_text(upgrade_title)
         device.tap(upgrade_title)
         device.wait_text("编辑事项")
@@ -487,7 +496,7 @@ def main():
         metadata["upgrade"] = result
         # Remove only our known fixture through the product UI before the ordinary CRUD check.
         device.launch()
-        device.tap("事项")
+        device.tap(MEMO_TAB)
         device.tap(upgrade_title)
         device.scroll_to("删除这件事项")
         device.tap("删除")
@@ -498,16 +507,18 @@ def main():
     def tabs():
         device.launch()
         paths = []
-        for label, marker, filename in [("首页", "桌宠设置与悬浮窗权限", "home"), ("事项", "把小事记好", "reminders"),
-                                         ("陪伴", "清空聊天", "chat"), ("小狗", "你的小狗，你的节奏", "settings")]:
+        for label, marker, filename in [("首页", "桌宠设置与悬浮窗权限", "home"),
+                                         (MEMO_TAB, ("待办", "把小事记好"), "reminders"),
+                                         ("陪伴", ("记忆", "清空聊天"), "chat"),
+                                         ("小狗", ("我的小狗", "你的小狗，你的节奏"), "settings")]:
             device.tap(label)
             device.wait_text(marker)
             paths.append(device.screenshot(filename))
         return {"screenshots": paths}
 
     def reminder_crud():
-        device.tap("事项")
-        device.tap("＋ 新建")
+        device.tap(MEMO_TAB)
+        device.tap(MEMO_ADD)
         device.wait_text("记一件小事")
         editor = device.screenshot("reminder-editor")
         device.edit(0, "Device check")
@@ -515,7 +526,7 @@ def main():
         device.wait_text("Device check")
         device.adb("shell", "am", "force-stop", PACKAGE)
         device.launch()
-        device.tap("事项")
+        device.tap(MEMO_TAB)
         device.wait_text("Device check")
         persisted = device.screenshot("reminder-persisted")
         device.tap("Device check")
@@ -548,7 +559,7 @@ def main():
         device.adb("shell", "am", "force-stop", PACKAGE)
         device.launch()
         device.tap("陪伴")
-        device.wait_text("尚未连接时", contains=True)
+        device.wait_text(("连接模型后就能聊天", "尚未连接时"), contains=True)
         device.tap("连接模型服务")
         device.wait_text("连接你的模型")
         path = device.screenshot("model-settings-unconfigured")

@@ -9,6 +9,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import com.cutedog.app.R
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
@@ -36,6 +39,7 @@ internal fun HomeScreen(
 ) {
     val context = LocalContext.current
     val growth = remember { GrowthStore(context.applicationContext) }
+    val petLauncher = rememberPetLauncher()
     var growthSnapshot by remember { mutableStateOf(growth.snapshot()) }
     var clearGrowth by rememberSaveable { mutableStateOf(false) }
     DisposableEffect(growth) {
@@ -46,36 +50,41 @@ internal fun HomeScreen(
     }
     val today = LocalDate.now()
     val todayTasks = reminders.filter { !it.completed && Instant.ofEpochMilli(it.dueAt).atZone(ZoneId.systemDefault()).toLocalDate() == today }.sortedBy { it.dueAt }
-    Column(Modifier.fillMaxSize().testTag("home_screen").verticalScroll(rememberScrollState()).padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        Spacer(Modifier.height(4.dp))
+    Column(Modifier.fillMaxSize().testTag("home_screen").verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             Column(Modifier.weight(1f)) {
                 Text(today.format(DateTimeFormatter.ofPattern("M月d日 · EEEE", Locale.CHINESE)), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(6.dp))
                 Text(when (java.time.LocalTime.now().hour) { in 5..10 -> "早安，慢慢来"; in 11..17 -> "今天，也有我陪你"; else -> "辛苦了，歇一会儿" }, style = MaterialTheme.typography.headlineMedium)
             }
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
-                Text("C\nD", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, lineHeight = 14.sp, modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp))
+            IconButton(onClick = onPetSettings, modifier = Modifier.testTag("home_pet_settings").creamCard(24.dp)) {
+                Icon(painterResource(R.drawable.ic_notification), "桌宠设置与悬浮窗权限",
+                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
             }
         }
-        TextButton(onClick = onPetSettings, modifier = Modifier.testTag("home_pet_settings")) {
-            Text("桌宠设置与悬浮窗权限")
+        if (!petLauncher.allowed) {
+            FilledTonalButton(onClick = petLauncher.start,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home_grant_overlay"),
+                shape = RoundedCornerShape(18.dp)) {
+                PawMark(Modifier.size(21.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("开启悬浮窗，让小狗随应用出现")
+            }
         }
         if (quote != null) {
-            SoftCard(Modifier.fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("一日一暖", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.secondary)
-                    TextButton(onClick = onFavorite, modifier = Modifier.testTag("daily_favorite"), contentPadding = PaddingValues(horizontal = 8.dp)) { Text(if (quote.favorite) "已珍藏 ♥" else "珍藏 ♡") }
-                }
-                Text(quote.text, style = MaterialTheme.typography.titleMedium, lineHeight = 29.sp)
-                Text("送给今天的你", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            LattePanel(quote.text, "一日一暖") {
+                TextButton(onClick = onFavorite, modifier = Modifier.testTag("daily_favorite"),
+                    contentPadding = PaddingValues(horizontal = 3.dp)) { Text(if (quote.favorite) "♥ 已珍藏" else "♡ 珍藏") }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = onAdd, modifier = Modifier.weight(1f).heightIn(min = 52.dp), shape = RoundedCornerShape(18.dp)) { Text("＋ 记一件事") }
-            OutlinedButton(onClick = onChat, modifier = Modifier.weight(1f).heightIn(min = 52.dp), shape = RoundedCornerShape(18.dp)) { Text("聊一会儿") }
+            Button(onClick = onAdd, modifier = Modifier.weight(1f).heightIn(min = 52.dp).coffeeButton(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimary),
+                shape = RoundedCornerShape(18.dp), contentPadding = PaddingValues(horizontal = 10.dp)) { Text("＋ 记一件事") }
+            TextButton(onClick = onChat, modifier = Modifier.weight(1f).heightIn(min = 52.dp).creamCard(18.dp),
+                shape = RoundedCornerShape(18.dp)) { Text("聊一会儿") }
         }
-        Column {
+        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             SectionTitle("今日小事 · ${todayTasks.size}", "全部事项", onTasks)
             if (todayTasks.isEmpty()) EmptyNote("今天的留白，也很好。", "有想记住的事，就交给我。提醒会保存在这台设备上。")
             else todayTasks.take(4).forEach { item -> ReminderRow(item, { onEdit(item) }, { onComplete(item) }) }

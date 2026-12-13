@@ -323,7 +323,8 @@ def target(name, g, p):
     return z(cg + x, ground - recovery), False, rot, q
 
 
-def body_state(g, p):
+def staged_body(g, p):
+    """Original support track for the ball chase and the backward step."""
     phase = 2 * math.pi * p
     # Diagonal loading twice per cycle. The trunk retains its painted length.
     bob = {"walk": 1.25, "trot": 1.65}[g]
@@ -340,7 +341,54 @@ def body_state(g, p):
     )
 
 
-ZERO = {key: 0.0 for key in ("cx", "cy", "angle", "arch", "head", "tail")}
+def body_state(g, p):
+    """Solve a shared trunk for fore and hind support, before the leg IK pass.
+
+    All extra degrees of freedom are zero on the registered cycle boundary.
+    The same state and first derivatives feed change() at both ends of a stride.
+    """
+    b = staged_body(g, 0.0)
+    phase = math.tau * (p % 1.0)
+    sway = math.sin(phase)
+    load = math.sin(2 * phase)
+    recover = 1.0 - math.cos(2 * phase)
+    trail = 1.0 - math.cos(phase)
+    if g == "walk":
+        # The hind paw plants first; a forepaw follows about a quarter-cycle
+        # later. The ruff and pelvis carry load in turn over the same spine.
+        fore = -4.45 * load - 2.15 * recover + 1.30 * sway
+        hind = 4.05 * load - 2.35 * recover - .95 * sway
+        surge = 1.65 * sway - 1.18 * load
+        bend = 1.65 * load + .85 * recover
+        neck = -.028 * load - .012 * recover + .009 * sway
+        plume = .117 * sway - .030 * trail + .018 * load
+        ear = -1.9 * load + 1.3 * recover
+    else:
+        # In the diagonal trot the two loading pulses are almost synchronous.
+        # Hip recoil trails the shoulders; the head damps the initial impact.
+        fore = 5.75 * load - 1.55 * recover + .72 * sway
+        hind = 5.18 * load + .52 * recover - .75 * sway
+        surge = 1.10 * sway - 1.04 * load
+        bend = -1.20 * load + .42 * recover
+        neck = .015 * load - .013 * recover - .008 * sway
+        plume = .134 * sway - .024 * trail + .028 * load
+        ear = 2.8 * load - 1.6 * recover
+    # A single rigid rotation sends the shoulder and pelvis to their heights
+    # without scaling the trunk. Both socket heights drive the fixed-length legs.
+    a = math.asin((hind - fore) / (365.0 - 191.0))
+    b.update(
+        cx=surge,
+        cy=b["cy"] + fore + (258.0 - 191.0) * math.sin(a),
+        angle=a,
+        head=b["head"] + neck,
+        tail=b["tail"] + plume,
+        bend=bend,
+        ear=ear,
+    )
+    return b
+
+
+ZERO = {key: 0.0 for key in ("cx", "cy", "angle", "arch", "head", "tail", "bend", "ear")}
 
 
 def neutral():
@@ -385,11 +433,19 @@ def bodymap(P, b):
     head = (1 - smooth(174, 271, P.real)) * (
         1 - smooth(195, 288, P.imag + 0.25 * (P.real - 145))
     )
-    T += head * (P - z(171, 218)) * (np.exp(1j * b["head"]) - 1)
+    gait = b.get("bend", 0.0) != 0.0 or b.get("ear", 0.0) != 0.0
+    local = np.exp(1j * b["angle"]) if gait else 1.0
+    T += local * head * (P - z(171, 218)) * (np.exp(1j * b["head"]) - 1)
     tail = smooth(247, 278, P.real) * (
         1 - smooth(195, 227, P.imag - 0.16 * (P.real - 335))
     )
-    T += tail * (P - z(357, 225)) * (np.exp(1j * b["tail"]) - 1)
+    T += local * tail * (P - z(357, 225)) * (np.exp(1j * b["tail"]) - 1)
+    if gait:
+        # Keep the bridge of the nose, eyes and jaw on a common rigid surface.
+        # Only the ear tips and the middle third of the spine have follow-through.
+        spine = mid * (1 - head) * (1 - tail) * (1 - smooth(266, 314, P.imag))
+        ear = head * (1 - smooth(89, 136, P.imag)) * smooth(100, 137, P.real)
+        T += local * (1j * b["bend"] * spine + b["ear"] * (.65 + .75j) * ear)
     return T
 
 
@@ -791,8 +847,9 @@ def staged(n, D, cycles, kind):
         t = i / n
         strength = math.sin(math.pi * t) ** 0.85
         g = "trot" if kind == "chase" else "walk"
-        st = sample(g, t * (1.6 if kind == "chase" else 1.0))
-        st["b"] = {k: v * strength for k, v in st["b"].items()}
+        st = neutral()
+        track = staged_body(g, t * (1.6 if kind == "chase" else 1.0))
+        st["b"] = {k: v * strength for k, v in track.items()}
         st["speed"] = 0
         legs = {}
         for k in LEG:

@@ -1,9 +1,7 @@
 """Extract the translate-only 512 mobile camera and connect the two posture-specific performances."""
 from pathlib import Path
 from collections import Counter
-import hashlib
 import json
-import shutil
 import sys
 import cv2
 import numpy as np
@@ -77,19 +75,6 @@ def main():
             extra=len(pre);output=pre+output+post
         else:extra=0
         for i,im in enumerate(output):im.save(mobile/f'{i:05}.webp',lossless=True,method=1,exact=True)
-        if name=='play_ball':
-            # The reviewed approach, chase, release trajectory and roll are
-            # production master samples. Using their bytes avoids GPU rounding
-            # differences when only the grip is re-authored on a different GPU.
-            from layout import SOURCE, REPO
-            proof=json.loads((SOURCE/'ball-approach.json').read_text())
-            first,last=proof['revisedRangeInclusive']
-            original=REPO/'app/src/main/assets/pet3d/play_ball'
-            files=[original/f'{f:05}.webp' for f in range(proof['intervals']) if not first<=f<=last]
-            digest=hashlib.sha256(b''.join(hashlib.sha256(p.read_bytes()).digest() for p in files)).hexdigest()
-            if digest!=proof['approvedOutsideContactFrameDigest']:
-                raise ValueError('The approved approach and roll source has changed')
-            for p in files:shutil.copyfile(p,mobile/p.name)
         # For identical endpoint proof encodings across every app action.
         for endpoint in (0,len(output)-1):
             baseline=np.array(read(ART/'Stand.png'))
