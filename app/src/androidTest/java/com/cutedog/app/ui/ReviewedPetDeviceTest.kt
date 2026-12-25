@@ -1,6 +1,7 @@
 package com.cutedog.app.ui
 
 import android.content.Context
+import android.content.res.Configuration
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
@@ -388,6 +389,30 @@ class ReviewedPetDeviceTest {
             assertFalse("Menu $panel covers the dog $dogPanel", Rect.intersects(panel, dogPanel))
             return panel
         }
+        fun assertFirstMenuPage(panel: Rect) {
+            val config = context.resources.configuration
+            if (config.orientation != Configuration.ORIENTATION_PORTRAIT || config.fontScale > 1f) return
+            val expected = setOf("投球", "喂食", "摸摸", "抱抱", "打招呼", "摇尾巴", "蹦一下", "慢跑", "呼唤", "陪我休息",
+                "聊聊天", "按住说话")
+            // Inspect one accessibility snapshot before the first tap. menuBounds(text) clips
+            // partially visible buttons and would accept a sliver of the last row.
+            val buttons = mutableMapOf<String, Rect>()
+            node { button ->
+                val text = button.text?.toString() ?: return@node false
+                if (text in expected && button.isEnabled && button.isClickable) {
+                    buttons[text] = Rect().also(button::getBoundsInScreen)
+                }
+                buttons.keys == expected
+            }
+            assertEquals("Missing initial menu controls in $panel: ${expected - buttons.keys}", expected, buttons.keys)
+            val minimum = (48f * context.resources.displayMetrics.density).toInt()
+            for ((label, rect) in buttons) {
+                assertTrue("$label is clipped or too small: $rect in $panel",
+                    panel.contains(rect) && rect.height() >= minimum && rect.width() >= minimum)
+                assertFalse("$label overlaps another menu control: $buttons",
+                    buttons.any { (other, bounds) -> other != label && Rect.intersects(rect, bounds) })
+            }
+        }
         fun screenshotForPixelComparison(): Bitmap {
             val screenshot = requireNotNull(automation.takeScreenshot())
             if (screenshot.config != Bitmap.Config.HARDWARE) return screenshot
@@ -638,16 +663,19 @@ class ReviewedPetDeviceTest {
                     assertNull(label("投球"))
                     touchDog(true)
                     await("Double tap on launcher did not open menu", 8_000) { label("喂食") != null }
-                    assertBoundedOverlay(launcher)
+                    assertFirstMenuPage(assertBoundedOverlay(launcher))
                     capture("menu-above-launcher")
                     choose("喂食")
                     waitForClip("treat")
-                    assertNotNull("The menu should stay open after feeding", label("投球"))
+                    assertTrue("Feeding must leave the ball action available",
+                        label("投球")?.let { it.isEnabled && it.isClickable } == true)
                     choose("投球")
                     waitForClip("play_ball")
                     assertNotNull("The menu should accept a second action without reopening", label("喂食"))
                     tapOutsideMenu()
-                    await("Outside tap did not dismiss menu", 5000) { namedMenuWindow() == null }
+                    await("Outside tap did not release the desktop after both actions", 5000) {
+                        namedMenuWindow() == null && namedMenuWindow(OUTSIDE_TOUCH_WINDOW) == null
+                    }
                     settings.locked = false
                     SystemClock.sleep(400)
                     val unlockedTop = bounds().top

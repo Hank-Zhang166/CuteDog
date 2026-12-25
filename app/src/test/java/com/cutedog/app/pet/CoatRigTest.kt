@@ -58,10 +58,7 @@ class CoatRigTest {
             val name = clip.variantOf ?: clip.id
             var moved = false
             for (frame in clip.frames.indices) {
-                val untouched = name in setOf("play_ball","chase","turn","turn_to_left","belly_up",
-                    "side_lie","side_to_lie","curl","uncurl","sit","stand_up","lie","lie_to_stand",
-                    "wave","lick_paw","groom","scratch","stretch","yawn","walk","trot","walk_start",
-                    "walk_stop","walk_to_trot","trot_to_walk")
+                val untouched = name == "chase"
                 assertEquals("${clip.id}:$frame", !untouched, rig.canAnimate(clip))
                 for (fraction in fractions) {
                     val points = pose(clip, frame, fraction, (frame + fraction).toDouble() / clip.fps)
@@ -83,6 +80,49 @@ class CoatRigTest {
                 }
             }
             assertEquals("Secondary motion in ${clip.id}", rig.canAnimate(clip), moved)
+        }
+    }
+
+    @Test fun phaseBridgesPickUpTheExactHeadAndTailPose() {
+        for (bridge in art.clips.values) {
+            val entry = bridge.phaseEntry ?: continue
+            val from = art.clips.getValue(entry.sourceClip)
+            val before = pose(from, entry.atFrame, 0f, 2.1).copyOf()
+            assertArrayEquals(bridge.id, before, pose(bridge, 0, 0f, 2.1), .001f)
+        }
+    }
+
+    @Test fun turnsTailAndShouldersReadAtDesktopScale() {
+        fun span(id: String, x: Int, y: Int, axis: Int): Float {
+            val clip = art.clips.getValue(id)
+            val values = clip.frames.indices.map {
+                pose(clip, it, 0f, it.toDouble() / clip.fps)[vertex(x, y) + axis]
+            }
+            return values.max() - values.min()
+        }
+        assertTrue(span("tilt", 80, 176, 1) > 26f)
+        assertTrue(span("look_around", 80, 176, 0) > 30f)
+        assertTrue(span("tail_wag", 352, 144, 0) > 38f)
+        for (id in listOf("walk", "trot")) {
+            assertTrue(span(id, 192, 240, 1) > 6f)
+            assertTrue(span(id, 368, 240, 1) > 5f)
+        }
+    }
+
+    @Test fun propsAndMouthNeverSeparateWhileTouching() {
+        for (id in listOf("play_ball", "treat")) {
+            val clip = art.clips.getValue(id)
+            rig.press(PetPart.HEAD, .26f, .29f, 0.0)
+            val contacts = if (id == "treat") 46..68 else clip.frames.indices
+            for (i in contacts) for (sub in floatArrayOf(0f, .5f, .99f)) {
+                val p = pose(clip, i, sub, .16 + (i+sub).toDouble() / clip.fps)
+                for (x in 0..144 step spacing) for (y in 144..384 step spacing) {
+                    val j = vertex(x, y)
+                    assertEquals("$id $i", x.toFloat(), p[j], .001f)
+                    assertEquals("$id $i", y.toFloat(), p[j+1], .001f)
+                }
+            }
+            rig.cancel()
         }
     }
 

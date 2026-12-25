@@ -128,10 +128,12 @@ class PetBrainTest {
 
     @Test fun everyDesktopMenuGestureRequestsAReleasedAction() {
         val actions = com.cutedog.app.pet.PetInteractionMenu.actions
+        assertEquals(10, actions.size)
+        assertTrue(actions.none { it.intent == com.cutedog.app.pet.PetInteractionMenu.CHAT })
         assertEquals(actions.size, actions.map { it.intent }.toSet().size)
         assertEquals(actions.size, actions.map { it.label }.toSet().size)
         val available = ReleasedArtwork.REQUIRED_ACTIONS
-        for (action in actions.filter { it.intent != com.cutedog.app.pet.PetInteractionMenu.CHAT }) {
+        for (action in actions) {
             val brain = PetBrain(17)
             brain.update(0f, "stand", available, day)
             assertTrue("${action.label} must dispatch a playable action", brain.interact(action.intent) in available)

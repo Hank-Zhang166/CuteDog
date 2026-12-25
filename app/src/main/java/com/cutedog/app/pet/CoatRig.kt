@@ -6,7 +6,7 @@ import com.cutedog.app.pet.animation.FrameClip
 import kotlin.math.*
 
 /**
- * Small secondary rotations on the original, connected 512 px coat. The neck, tail
+ * One connected 512 px coat driven by gait, posture or expression. The neck, tail
  * and ears have separate pivots. No second face/limb texture and no opacity mixing.
  * The same projected vertices are retained by PointerGaze for inverse touch tests.
  */
@@ -44,12 +44,8 @@ internal class CoatRig {
         if (!held && now - releasedAt > .53) contact = null
     }
 
-    // The locomotion skeleton, overlapping silhouettes and prop contacts are
-    // authored together. Do not estimate extra motion from their outlines.
-    fun canAnimate(clip: FrameClip): Boolean {
-        val id = clip.variantOf ?: clip.id
-        return id !in locked && (id !in gaitClips || responding)
-    }
+    // The pursuit is its own approved performance in both headings.
+    fun canAnimate(clip: FrameClip) = (clip.variantOf ?: clip.id) != "chase"
 
     /** Follow through the settling bridge; a moving hand must not snap the neck back mid-stroke. */
     fun projectGaze(clip: FrameClip) = (clip.phaseEntry?.sourceClip ?: clip.id) in gazeClips
@@ -57,39 +53,48 @@ internal class CoatRig {
     /** Applies the rig once after projecting any live pointer gaze into the same mesh. */
     fun pose(gaze: PointerGaze, regions: PetTouchRegions, motion: CoatMotion?, clip: FrameClip,
              frame: Int, fraction: Float, side: Float) {
-        val name = clip.variantOf ?: clip.id
         val entry = clip.phaseEntry
+        val name = entry?.sourceClip?.removeSuffix("_right") ?: clip.variantOf ?: clip.id
+        val count = clip.frames.size
         val f = frame + fraction
-        val t = f / clip.frames.size
         val mirrored = clip.heading == ClipHeading.RIGHT
         val sign = if (mirrored) -1f else 1f
-        val protectedProp = name == "treat"
-        val standing = name in standingClips || entry != null
-        val gait = name in gaitClips
-        val flight = name == "jump" || name == "land" || name == "jump_takeoff" || name == "hop"
-        val rest = name in restingClips
-        val lying = rest || name in lowClips
-        val head = regions.bounds(clip.id, frame, PetPart.HEAD)
-        val tail = regions.bounds(clip.id, frame, PetPart.TAIL)
-        val headX = if (standing || gait || flight || protectedProp || head == null) 171f
-            else (if (mirrored) 512f - (head.left + head.right) * .5f else (head.left + head.right) * .5f) + 14f
-        val headTop = when {
-            flight -> head?.top ?: 78f
-            standing || gait || protectedProp -> 78f
-            else -> head?.top ?: 78f
+        val protectedProp = name == "treat" || name == "play_ball"
+        val stridePose = if (name in strides) StrideMotion.sample(name, f, count) else null
+        val care = if (name in careClips) CareMotion.sample(name, f, count) else null
+        // A bridge begins on the exact source pose. Decelerate its phase while returning to neutral.
+        val t = f / count
+        val gain = if (entry == null) 1f else 1f - smooth(t)
+        val expr = if (stridePose != null || care != null) null else {
+            val sourceFrame = if (entry == null) f else entry.atFrame + f * (1f - .5f * t)
+            val duration = if (entry == null) count else when (name) {
+                "tail_wag" -> 80
+                "breathe" -> 72
+                else -> 96
+            }
+            ExpressionMotion.sample(name, sourceFrame, duration, (clock % 300.0).toFloat())
         }
-        val headY = headTop + if (rest) 86f else 140f
-        val tailX = if (standing || gait || flight || protectedProp || tail == null) 357f
-            else (if (mirrored) 512f - (tail.left + tail.right) * .5f else (tail.left + tail.right) * .5f)
-        val tailY = if (standing || gait || protectedProp || tail == null) 225f else tail.bottom.coerceAtMost(410f)
-        val phase = t * TAU
-        val env = smooth(t / .18f) * smooth((1f - t) / .18f)
-        fun beat(at: Float, span: Float) = smooth(1f - abs(t - at) / span)
-        // Asymmetric inspiration / release. Slow body movement is independent of fast alert ears.
-        val time = (clock % 300.0).toFloat()
-        val breath = if (rest) sin(TAU * time * .26f) else sin(TAU * time * .34f + .23f * sin(TAU * time * .09f))
-        val twitch = (time + .4f * sin(TAU * time * .06f)) % 5f
-        val earBeat = smooth(1f - abs(twitch - .48f) / .14f) - .48f * smooth(1f - abs(twitch - .69f) / .15f)
+        val airborne = stridePose?.air ?: 0f
+        val paintedHeight = StrideMotion.height(name, frame.toFloat())
+        val betweenFrames = StrideMotion.height(name, f) - paintedHeight
+        val headX = care?.pivotX ?: 171f
+        val headY = care?.pivotY ?: (218f - paintedHeight)
+        val headTop = care?.earTop ?: (78f - paintedHeight)
+        val tailX = care?.tailX ?: 357f
+        val tailY = care?.tailY ?: (225f - paintedHeight)
+        val bodyX = (stridePose?.dx ?: care?.dx ?: expr?.dx ?: 0f) * gain
+        val bodyY = (stridePose?.dy ?: care?.dy ?: expr?.dy ?: 0f) * gain
+        val roll = (stridePose?.roll ?: care?.roll ?: expr?.roll ?: 0f) * gain
+        val brx = cos(roll) - 1f
+        val bry = sin(roll)
+        var nod = (stridePose?.nod ?: care?.nod ?: expr?.nod ?: 0f) * gain
+        var lean = (stridePose?.lean ?: care?.lean ?: expr?.lean ?: 0f) * gain
+        var lift = (stridePose?.lift ?: care?.lift ?: expr?.lift ?: 0f) * gain
+        var ear = (stridePose?.ear ?: care?.ear ?: expr?.ear ?: 0f) * gain
+        var wag = (stridePose?.wag ?: care?.wag ?: expr?.wag ?: 0f) * gain
+        var shoulder = (care?.shoulder ?: expr?.shoulder ?: 0f) * gain
+        shadowLift = stridePose?.shadow ?: 0f
+
         val age = max(.0, clock - pressedAt).toFloat()
         val returnAge = if (held) 0f else max(.0, clock - releasedAt).toFloat()
         val response = if (responding) (1f - exp(-age * 30f)) * exp(-returnAge * 8.4f) *
@@ -100,107 +105,27 @@ internal class CoatRig {
         val pressTail = if (contact == PetPart.TAIL) response else 0f
         val touchX = if (mirrored) 512f - xAtPress else xAtPress
         val front = touchX < 258f
-        val rooted = standing || gait || flight || name in uprightClips
-        var nod = 0f
-        var lean = 0f
-        var lift = 0f
-        var ear = 0f
-        var wag = 0f
-        var shoulder = 0f
-        shadowLift = 0f
-        when {
-            gait -> Unit // The authored stride already includes the entire spine.
-            flight -> {
-                val u = if (name == "hop") t else (f + if (name == "land") 16 else 0) / 30f
-                val spring = sin(TAU * u) * sin(PI.toFloat() * u)
-                val landing = smooth(1f - abs(u - .765f) / .15f)
-                shadowLift = smooth(1f - abs(u - .5f) / .26f)
-                ear = 6f * spring - 4f * landing
-                wag = -.085f * spring
-                nod = .036f * spring - .028f * landing
-                lift = 3.2f * landing
-            }
-            protectedProp -> {
-                ear = -4.8f * beat(.19f,.17f) + 2f * sin(phase * 4f) * env
-                wag = .104f * sin(phase * 4.5f - .8f) * env
-            }
-            name == "rebound" || name == "backstep" || name == "slide_correct" || name == "pause" -> {
-                val beats = if (name == "rebound") 2f else 1f
-                ear = 4f * sin(phase * beats - 1f) * env
-                nod = -.041f * sin(phase * beats) * env
-                wag = .09f * sin(phase * beats - 1.3f) * env
-                lean = 3.5f * sin(phase) * env
-            }
-            name in lookingClips -> {
-                val direction = if (name == "look_right" || name == "follow") 1f else -1f
-                val reach = smooth(t/.24f) * smooth((1f-t)/.25f)
-                val search = if (name == "look_around" || name == "seek") cos(phase - 1.15f) else 1f
-                ear = -6.4f * beat(.105f, .105f) + 3.4f * beat(.30f,.14f) - 4f * beat(.64f,.13f)
-                nod = (.054f * search + .018f * sin(phase*2f)) * reach
-                lean = direction * (6f * search + 1.5f * sin(phase)) * reach
-                lift = -3.7f * beat(.23f,.23f) + 3.2f * beat(.68f,.23f)
-                wag = .057f * sin(phase * 1.5f - 1.3f) * env
-            }
-            name in affectionClips -> {
-                val friendly = name == "happy" || name == "excited" || name == "request_pet"
-                val beat = beat(.24f,.23f) + .71f * beat(.61f,.25f)
-                lean = (if (friendly) -4.6f else -5.7f) * beat
-                nod = (if (friendly) .036f else -.028f) * beat
-                ear = (if (friendly) -4f else 3.5f) * beat
-                shoulder = (if (friendly) -2.2f else 2.7f) * beat
-                wag = (if (friendly) .111f else .078f) * sin(phase * (if (friendly) 2.5f else 1.8f) - .88f) * env
-            }
-            name == "tail_wag" -> {
-                nod = .04f * beat(.16f,.16f) + .031f * beat(.6f,.21f)
-                lean = -3.5f * beat(.22f,.19f)
-                ear = -4.2f * beat(.125f,.12f) + 3.1f * beat(.54f,.14f)
-                shoulder = 1.7f * sin(phase * 3f) * env
-            }
-            name == "stand" || name == "breathe" || entry != null || name == "sit_idle" || name == "lie_idle" -> {
-                val gain = if (entry != null) {
-                    if (entry.sourceClip == "tail_wag") 0f else smooth(1f - t)
-                } else smooth(f / 6f) * smooth((clip.frames.size - f) / 6f)
-                nod = .024f * sin(TAU * .23f * time) * gain
-                lean = -2.1f * sin(TAU * .17f * time) * gain
-                ear = -6.1f * earBeat * gain
-                if (standing) wag = (.043f * sin(TAU * time * .42f) + .075f * earBeat) * gain
-            }
-            rest -> {
-                shoulder = -1.4f * breath * env
-                ear = if (name == "sleep") 0f else 1.6f * earBeat * env
-            }
-            else -> {
-                ear = (if (name == "startled") -5.5f else 3.4f) * sin(phase + .3f) * env
-                lift = 2.1f * sin(phase - .6f) * env
-                nod = if (name == "blink") -.018f * env else .024f * sin(phase) * env
-            }
-        }
-        val contactGain = if (lying) .57f else 1f
-        if (!protectedProp) {
-            lift += contactGain * (8.2f * pressHead - 3.4f * pressBody + 3.6f * pressPaw - 4f * pressTail)
-            nod += contactGain * (-.057f * pressHead + .046f * pressBody - .067f * pressPaw + .05f * pressTail)
-            lean += contactGain * (-2.8f * pressHead - 5f * pressBody + (if (front) -5f else 5f) * pressPaw)
+        // During paw-to-mouth or prop contact the authored relationship takes priority.
+        if (!protectedProp && care == null) {
+            lift += 8.2f * pressHead - 3.4f * pressBody + 3.6f * pressPaw - 4f * pressTail
+            nod += -.057f * pressHead + .046f * pressBody - .067f * pressPaw + .05f * pressTail
+            lean += -2.8f * pressHead - 5f * pressBody + (if (front) -5f else 5f) * pressPaw
             shoulder += 6.1f * pressBody + 2f * pressHead - 2f * pressPaw
+            ear += 6.6f * pressHead - 3.5f * pressPaw - 4f * pressTail
+            if (responding && regions.bounds(clip.id, frame, PetPart.TAIL) != null) {
+                wag += .156f * pressTail - .078f * pressBody + .064f * pressHead
+                if (contact == PetPart.TAIL) wag += .084f * sin(27f * age) * exp(-returnAge * 6f) *
+                    smooth(age/.09f) * smooth(1f - returnAge/.53f)
+            }
         }
-        ear += 6.6f * pressHead - 3.5f * pressPaw - 4f * pressTail
-        if (!lying && tail != null) {
-            wag += .156f * pressTail - .078f * pressBody + .064f * pressHead
-            if (contact == PetPart.TAIL) wag += .084f * sin(27f * age) * exp(-returnAge * 6f) * smooth(age/.09f) * smooth(1f - returnAge/.53f)
-        }
-        val respiration = when {
-            entry != null -> smooth(1f - t)
-            name in idleClips -> smooth(f / 6f) * smooth((clip.frames.size - f) / 6f)
-            else -> env
-        }
-        if (!protectedProp && !gait) shoulder -= breath * (if (lying) 2.8f else 1.65f) * respiration
         val sx = cos(nod) - 1f
         val sy = sin(nod)
-        wag = wag.coerceIn(-.19f, .19f)
+        wag = wag.coerceIn(-.37f, .37f)
         val tx = cos(wag) - 1f
         val ty = sin(wag)
         // A subframe contains one rigid delta at (144,176), never independent
         // per-vertex flow. Compose with gaze and nod in projected coordinates.
-        val step = motion?.get(clip.id, frame)
+        val step = if (!protectedProp && expr != null) motion?.get(clip.id, frame) else null
         val sub = fraction.coerceIn(0f, 1f)
         val yaw = (step?.roll ?: 0f) * sub
         val cs = cos(yaw) - 1f
@@ -213,12 +138,9 @@ internal class CoatRig {
         val stride = grid + 1
         val left = vertices[0]
         val top = vertices[1]
-        val centerY = when {
-            lying -> (headTop + 108f).coerceIn(252f, 352f)
-            else -> 246f
-        }
-        val centerX = if (rest) 257f else headX + 43f
-        val pawLift = if (standing && !protectedProp && yAtPress >= 308f) pressPaw else 0f
+        val centerY = (headY + 28f).coerceAtMost(352f)
+        val centerX = headX + 43f
+        val pawLift = if (expr != null && !protectedProp && yAtPress >= 308f) pressPaw else 0f
         for (p in 0 until stride * stride) {
             val i = p * 2
             val orgX = (p % stride) * 512f / grid
@@ -229,23 +151,24 @@ internal class CoatRig {
             val floor = smooth((410f - y) / 69f)
             // Keep the complete face at unit weight, including the leading
             // edge of the nose even when it reaches beyond the neutral pose.
-            val neck = smooth((118f - dx) / 87f) * smooth((110f - dy) / 96f) * floor
-            val earZone = smooth((headTop + 48f - y) / 36f) * neck
+            val neck = smooth((131f - dx) / 104f) * smooth((115f - dy) / 103f) * floor
+            val earZone = smooth((headTop + 48f - y) / 36f) * neck * smooth((dx + 60f) / 28f)
             val near = smooth((dx + 32f)/32f)
             val ears = ear * earZone
-            val chest = smooth(1f - abs(x-centerX)/144f) * smooth(1f - abs(y-centerY)/119f) * floor * (1f - neck)
-            val plumeX = x - tailX
-            val plumeY = y - tailY
-            val plume = if (!rooted || tail == null) 0f else
-                smooth((plumeX + 110f)/60f) * smooth((-plumeY + .16f * plumeX + 8f)/64f) *
-                    (1f - .48f * smooth((plumeX - 84f)/72f)) * floor
+            val propClearance = if (protectedProp) smooth((x - 160f) / 54f) else 1f
+            val chest = smooth(1f - abs(x-centerX)/144f) * smooth(1f - abs(y-centerY)/119f) *
+                floor * (1f - neck) * propClearance
+            val plumeX = (x - tailX).coerceIn(-124f, 108f)
+            val plumeY = (y - tailY).coerceIn(-122f, 105f)
+            val plume = smooth((plumeX + 124f) / 100f) *
+                smooth((-plumeY + .10f * plumeX + 6f) / 89f) * floor
             val projected = (vertices[i] - left) / scale
             val px = if (mirrored) 512f - projected else projected
             val py = (vertices[i + 1] - top) / scale
             val hx = moveX + cs * (px - 144f) - sn * (py - 176f)
             val hy = moveY + sn * (px - 144f) + cs * (py - 176f)
-            val rx = px + hx - headX
-            val ry = py + hy - headY
+            val rx = (px + hx - headX).coerceIn(-142f, 132f)
+            val ry = (py + hy - headY).coerceIn(-149f, 136f)
             var ox = neck * (hx + lean + sx * rx - sy * ry) + ears * (near - .32f) +
                 plume * (tx * plumeX - ty * plumeY)
             var oy = neck * (hy + lift + sy * rx + sx * ry) + ears * (.5f + .5f * near) +
@@ -255,6 +178,13 @@ internal class CoatRig {
                 ox -= pawLift * toe * 2.5f
                 oy -= pawLift * toe * 8f
             }
+            // Rotate the rib cage and pelvis as one, feathering only into the lower legs.
+            // Flight is a translation of the whole dog, including the paws.
+            val support = smooth((405f - y - paintedHeight) / 105f)
+            val bx = px + ox - 255f
+            val by = py + oy - 240f + paintedHeight
+            ox += support * (bodyX + brx * bx - bry * by)
+            oy += support * (bodyY + bry * bx + brx * by) - airborne - betweenFrames
             ox *= sign
             vertices[i] += ox * scale
             vertices[i+1] += oy * scale
@@ -267,18 +197,12 @@ internal class CoatRig {
     }
 
     companion object {
-        private const val TAU = 6.2831853f
-        private val locked = setOf("play_ball", "chase", "turn", "turn_to_left", "belly_up",
-            "side_lie", "side_to_lie", "curl", "uncurl", "sit", "stand_up", "lie", "lie_to_stand",
-            "wave", "lick_paw", "groom", "scratch", "stretch", "yawn")
         private val gazeClips = setOf("stand","stand_right","breathe","pet_head","cuddle","soothe","nuzzle","tilt","relax","happy")
-        private val gaitClips = setOf("walk","trot","walk_start","walk_stop","walk_to_trot","trot_to_walk")
-        private val uprightClips = setOf("pause","backstep","rebound","slide_correct")
-        private val lookingClips = setOf("look_left","look_right","look_around","seek","follow","curious","call","expect","tilt","focus")
-        private val affectionClips = setOf("pet_head","nuzzle","cuddle","soothe","excited","happy","request_pet")
-        private val standingClips = lookingClips + affectionClips + setOf("stand","breathe","tail_wag","blink","relax","shy","startled","sleepy")
-        private val restingClips = setOf("sleep","curl","curl_idle","uncurl","fall_asleep","belly_up","side_lie_idle")
-        private val lowClips = setOf("lie","lie_idle","lie_to_stand","wake")
+        private val strides = setOf("walk","trot","walk_start","walk_stop","walk_to_trot","trot_to_walk",
+            "pause","backstep","rebound","slide_correct","jump","jump_takeoff","land","hop")
+        private val careClips = setOf("turn","turn_to_left","belly_up","side_lie","side_to_lie","curl","uncurl",
+            "sit","stand_up","lie","lie_to_stand","wave","lick_paw","groom","scratch","stretch","yawn",
+            "sit_idle","lie_idle","side_lie_idle","curl_idle","sleep","wake","fall_asleep")
         val idleClips = setOf("stand","breathe","sit_idle","lie_idle","side_lie_idle","curl_idle","sleep")
     }
 }

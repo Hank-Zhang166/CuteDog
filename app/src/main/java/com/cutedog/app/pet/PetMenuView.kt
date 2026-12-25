@@ -37,7 +37,10 @@ internal class PetMenuView(
     onAction: (String) -> Unit,
     voiceReady: () -> Boolean,
 ) : ScrollView(context) {
+    private val panel = LinearLayout(context)
+    private val header = LinearLayout(context)
     private val heading = TextView(context)
+    private val chat = Button(context)
     private val mic = Button(context)
     private val status = TextView(context)
     private val stop = Button(context)
@@ -59,20 +62,28 @@ internal class PetMenuView(
     init {
         isClickable = true
         clipToOutline = true
-        val panel = LinearLayout(context).apply {
+        panel.apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(12))
         }
-        panel.addView(heading.apply {
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.addView(heading.apply {
             text = "和${name}互动"
             textSize = 18f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER_VERTICAL
             setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_notification, 0, 0, 0)
             compoundDrawablePadding = dp(7)
-            setPadding(dp(3), dp(2), dp(3), dp(8))
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(3), dp(2), dp(3), dp(2))
             ViewCompat.setAccessibilityHeading(this, true)
-        })
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(chat.apply {
+            text = "聊聊天"
+            setOnClickListener { onAction(PetInteractionMenu.CHAT) }
+        }, LinearLayout.LayoutParams(-2, -2))
+        panel.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         mic.apply {
             setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_pet_microphone, 0, 0, 0)
             setTypeface(typeface, Typeface.BOLD)
@@ -193,6 +204,7 @@ internal class PetMenuView(
         heading.setTextColor(colors.ink)
         heading.compoundDrawableTintList = ColorStateList.valueOf(colors.caramel)
         status.setTextColor(colors.muted)
+        styleAction(chat, colors, action = PetInteractionMenu.CHAT)
         styleAction(mic, colors, primary = true)
         styleAction(stop, colors)
         actions.forEachIndexed { index, button ->
@@ -308,13 +320,29 @@ internal class PetMenuView(
             Gravity.RIGHT to Rect(maxOf(safe.left, dog.right + margin), safe.top, safe.right, safe.bottom),
         )
         val widthLimit = dp(284)
-        val heightLimit = dp(332)
+        val heightLimit = dp(424)
         val (side, area) = areas.filter { (_, r) -> r.width() >= dp(144) && r.height() >= dp(108) }
             .maxByOrNull { (_, r) ->
                 minOf(r.width(), widthLimit).toLong() * minOf(r.height(), heightLimit)
             } ?: return null
         val width = minOf(area.width(), widthLimit)
         val height = minOf(area.height(), heightLimit)
+        // If the dog leaves less space above it, share a row between voice and text.
+        // Keep 48 dp touch targets and a scrolling fallback for large type and narrow screens.
+        val compact = height < dp(414) && width >= dp(244)
+        if (compact != (mic.parent === header)) {
+            if (compact) {
+                panel.removeView(mic)
+                heading.visibility = View.GONE
+                header.addView(mic, 0, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) })
+            } else {
+                header.removeView(mic)
+                heading.visibility = View.VISIBLE
+                panel.addView(mic, 1, LinearLayout.LayoutParams(-1, -2))
+            }
+            (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = if (compact) 0 else dp(6)
+            panel.setPadding(dp(12), dp(if (compact) 6 else 8), dp(12), dp(if (compact) 6 else 12))
+        }
         val left = when (side) {
             Gravity.LEFT -> area.right - width
             Gravity.RIGHT -> area.left
@@ -390,54 +418,16 @@ private fun menuGlyph(action: String) = Path().apply {
             line(5, 11, 12, 4); lineTo(19f, 11f); line(12, 5, 12, 16)
             moveTo(5f, 19f); quadTo(12f, 22f, 19f, 19f)
         }
-        "follow" -> {
-            addOval(4f, 10f, 10f, 18f, Path.Direction.CW)
-            addOval(14f, 3f, 20f, 11f, Path.Direction.CW)
-            line(6, 21, 9, 21); line(15, 14, 18, 14)
+        "touch_tail" -> {
+            moveTo(3f, 17f); cubicTo(11f, 17f, 4f, 4f, 14f, 4f)
+            cubicTo(23f, 4f, 22f, 16f, 15f, 15f)
+            cubicTo(11f, 14f, 14f, 9f, 16f, 11f)
+            moveTo(4f, 21f); quadTo(12f, 22f, 16f, 18f)
         }
-        "nose" -> {
-            moveTo(12f, 15f); cubicTo(0f, 6f, 6f, 6f, 12f, 6f)
-            cubicTo(18f, 6f, 24f, 6f, 12f, 15f)
-            moveTo(4f, 16f); quadTo(9f, 21f, 12f, 15f); quadTo(15f, 21f, 20f, 16f)
-        }
-        "body" -> {
-            moveTo(12f, 12f); cubicTo(12f, 6f, 21f, 11f, 15f, 16f)
-            cubicTo(8f, 21f, 1f, 8f, 10f, 5f)
-            cubicTo(22f, 1f, 26f, 20f, 11f, 21f)
-        }
-        "seek" -> { ring(10, 10, 7f); line(15, 15, 21, 21) }
         "trot" -> {
             line(3, 6, 14, 6); line(7, 12, 20, 12); line(3, 18, 14, 18)
             line(16, 8, 20, 12); lineTo(16f, 16f)
         }
-        "request_pet" -> {
-            moveTo(12f, 2f); quadTo(13f, 11f, 22f, 12f); quadTo(13f, 13f, 12f, 22f)
-            quadTo(11f, 13f, 2f, 12f); quadTo(11f, 11f, 12f, 2f)
-        }
-        "calm" -> {
-            moveTo(5f, 18f); cubicTo(2f, 9f, 10f, 6f, 20f, 4f)
-            cubicTo(20f, 16f, 15f, 23f, 5f, 18f); line(3, 21, 14, 11)
-        }
-        "excited" -> {
-            line(14, 2, 5, 14); lineTo(11f, 14f); lineTo(10f, 22f)
-            lineTo(19f, 10f); lineTo(13f, 10f); close()
-        }
-        "sleepy" -> {
-            line(3, 10, 12, 10); lineTo(3f, 20f); lineTo(12f, 20f)
-            line(14, 4, 21, 4); lineTo(14f, 12f); lineTo(21f, 12f)
-        }
-        "curious" -> {
-            moveTo(6f, 8f); cubicTo(7f, 0f, 22f, 2f, 17f, 10f)
-            quadTo(12f, 12f, 12f, 15f); ring(12, 20, .6f)
-        }
-        else -> {
-            ring(12, 12, 9f)
-            line(9, 9, 9, 10); line(15, 9, 15, 10)
-            when (action) {
-                "startled" -> ring(12, 15, 2f)
-                "shy" -> { line(6, 13, 7, 13); line(17, 13, 18, 13); line(11, 16, 13, 16) }
-                else -> { moveTo(8f, 14f); quadTo(12f, 19f, 16f, 14f) }
-            }
-        }
+        else -> paw()
     }
 }
