@@ -130,6 +130,8 @@ class Device:
 
     def tap(self, text):
         if text == MEMO_TAB:
+            if self.find(MEMO_TAB) is None and self.find("首页") is not None:
+                self.tap("首页")
             hub = self.find("日常")
             if hub is not None:
                 self.tap_node(hub)
@@ -663,7 +665,7 @@ def main():
         if (step("install-pinned-apk", prepare)
                 and (not args.baseline_apk or step("actual-in-place-upgrade-preserves-ui-data", upgrade))
                 and not args.upgrade_only):
-            step("launch-and-four-tabs", tabs)
+            step("launch-and-core-pages", tabs)
             step("reminder-ui-lifecycle", reminder_crud)
             step("chat-without-credentials", offline_chat)
             step("overlay-and-drag", overlay)

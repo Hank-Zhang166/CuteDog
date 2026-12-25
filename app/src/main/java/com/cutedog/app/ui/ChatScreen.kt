@@ -2,9 +2,7 @@ package com.cutedog.app.ui
 
 import android.animation.ValueAnimator
 import android.view.accessibility.AccessibilityManager
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -56,6 +54,7 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
     val client = remember { ChatClient(context.applicationContext) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    var historyLoaded by remember { mutableStateOf(false) }
     var messages by remember { mutableStateOf<List<ChatMessage>>(emptyList()) }
     var input by rememberSaveable { mutableStateOf(voiceDraft.orEmpty()) }
     var voiceTurn by rememberSaveable { mutableStateOf(voiceDraft != null) }
@@ -114,7 +113,11 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             try {
                 repository.observeMessages().collect { records ->
+                    // Keep a reader's position in older history. A conversation at the bottom
+                    // follows incoming turns in the same layout pass, including voice replies.
+                    if (!historyLoaded || !listState.canScrollBackward) listState.requestScrollToItem(0)
                     messages = records
+                    historyLoaded = true
                     failedUserId = records.lastOrNull()
                         ?.takeIf { it.role == "user" && !it.localCommand && (!it.voice || BuildConfig.LEGACY_SPEECH) }
                         ?.id ?: 0L
@@ -123,7 +126,6 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
             catch (e: Exception) { error = "无法读取聊天记录，请重新打开本页。" }
         }
     }
-    LaunchedEffect(messages.size, busy) { if (messages.isNotEmpty()) listState.scrollToItem(if (busy) messages.size else messages.lastIndex) }
     fun send(retry: Boolean = false) {
         if (busy || (!retry && input.isBlank())) return
         if (!configured) { showSettings = true; return }
@@ -135,6 +137,7 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
         val draft = if (aloud) VoiceReplyPreparation(scope, speaker::streamSamples).also {
             speaker.prewarm(); preparingVoice = it
         } else null
+        listState.requestScrollToItem(0)
         input = ""; busy = true; error = null
         requestGeneration++
         val generation = requestGeneration
@@ -217,10 +220,60 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
             }
         }
         HorizontalDivider(Modifier.padding(horizontal = 18.dp), color = colors.outlineVariant)
+        // Index zero is the bottom from the very first measure. A growing bubble can
+        // stay against the keyboard without scrolling through any older messages.
         LazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("chat_messages"), state = listState,
-            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (messages.isEmpty() && !busy) item {
+            reverseLayout = true, contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp, if (messages.isEmpty() && !busy) Alignment.Top else Alignment.Bottom)) {
+            if (error != null) item(key = "error") {
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(18.dp)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(error!!, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(onClick = { send(true) }, enabled = !busy && failedUserId !in pendingReplies && messages.any { it.id == failedUserId && it.role == "user" }) { Text("重试上一条") }
+                    }
+                }
+            } else if (!busy && failedUserId > 0 && failedUserId !in pendingReplies && messages.any { it.id == failedUserId }) item(key = "retry") {
+                TextButton(onClick = { send(true) }) { Text("继续请求上一条回复") }
+            }
+            if (truncated) item(key = "truncated") { Text("本次只使用最近上下文，旧记录仍在本机。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            speaking?.let { speech ->
+                item(key = "speaking") {
+                    Column(Modifier.fillMaxWidth()) {
+                        if (speech.visible.isNotEmpty()) ChatBubble(name, speech.visible, false, Modifier.testTag("chat_speaking"))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (speech.visible.isEmpty()) {
+                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Text(" 等小狗回话…", style = MaterialTheme.typography.labelLarge)
+                            } else if (!speech.reducedMotion) {
+                                TextButton(onClick = { speech.showNow() }) { Text("跳过逐字显示") }
+                            }
+                            if (!speech.received) TextButton(onClick = { requestJob?.cancel() }) { Text("取消") }
+                        }
+                    }
+                }
+            }
+            items(messages.asReversed(), key = { it.id }) { item ->
+                val user = item.role == "user"
+                val speakerName = if (user) "你" else name
+                val label = when {
+                    item.localCommand -> "$speakerName · 语音指令"
+                    !item.voice -> speakerName
+                    user -> "$speakerName · 语音输入"
+                    else -> "$speakerName · 语音回复"
+                }
+                ChatBubble(label, item.content, user, Modifier.testTag("chat_message_${item.id}"),
+                    onDelete = { deleteId = item.id }, deleteTag = "chat_delete_${item.id}")
+                if (item.localCommand) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        val whenSpoken = Instant.ofEpochMilli(item.createdAt).atZone(ZoneId.systemDefault())
+                        val command = parseVoiceAction(item.content, whenSpoken)
+                        if (command == null || !VoiceReview.open(context, command)) {
+                            context.message("暂时打不开这条指令，请再说一遍。")
+                        }
+                    }) { Text("查看指令") }
+                }
+            }
+            if (historyLoaded && messages.isEmpty() && !busy && error == null) item(key = "welcome") {
                 LattePanel("和${name}打个招呼", "陪你聊聊") {
                     Text(if (voiceReady) "想说说今天的小事，还是要我帮忙记下来？" else if (configured)
                         "今天有什么想跟小狗分享的？" else "设置语音或文字服务后就能聊天。", style = MaterialTheme.typography.bodyMedium)
@@ -236,63 +289,6 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
                     }
                     MemoGlyph(MemoIcon.NEXT, 18.dp, colors.secondary)
                 }
-            }
-            items(messages, key = { it.id }) { item ->
-                val user = item.role == "user"
-                val speakerName = if (user) "你" else name
-                val label = when {
-                    item.localCommand -> "$speakerName · 语音指令"
-                    !item.voice -> speakerName
-                    user -> "$speakerName · 语音输入"
-                    else -> "$speakerName · 语音回复"
-                }
-                ChatBubble(label, item.content, user,
-                    onDelete = { deleteId = item.id }, deleteTag = "chat_delete_${item.id}")
-                if (item.localCommand) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = {
-                        val whenSpoken = Instant.ofEpochMilli(item.createdAt).atZone(ZoneId.systemDefault())
-                        val command = parseVoiceAction(item.content, whenSpoken)
-                        if (command == null || !VoiceReview.open(context, command)) {
-                            context.message("暂时打不开这条指令，请再说一遍。")
-                        }
-                    }) { Text("查看指令") }
-                }
-            }
-            speaking?.let { speech ->
-                item(key = "speaking") {
-                    var previousHeight by remember { mutableIntStateOf(0) }
-                    Column(Modifier.fillMaxWidth().onSizeChanged { size ->
-                        val growth = size.height - previousHeight
-                        val view = listState.layoutInfo
-                        val last = view.visibleItemsInfo.lastOrNull()
-                        val nearBottom = last?.key == "speaking" && last.offset + last.size <= view.viewportEndOffset + 60
-                        if (previousHeight > 0 && growth > 0 && nearBottom && !listState.isScrollInProgress)
-                            scope.launch { listState.scrollBy(growth.toFloat()) }
-                        previousHeight = size.height
-                    }) {
-                        if (speech.visible.isNotEmpty()) ChatBubble(name, speech.visible, false, Modifier.testTag("chat_speaking"))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (speech.visible.isEmpty()) {
-                                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                                Text(" 等小狗回话…", style = MaterialTheme.typography.labelLarge)
-                            } else if (!speech.reducedMotion) {
-                                TextButton(onClick = { speech.showNow() }) { Text("跳过逐字显示") }
-                            }
-                            if (!speech.received) TextButton(onClick = { requestJob?.cancel() }) { Text("取消") }
-                        }
-                    }
-                }
-            }
-            if (truncated) item { Text("本次只使用最近上下文，旧记录仍在本机。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (error != null) item {
-                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(error!!, style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { send(true) }, enabled = !busy && failedUserId !in pendingReplies && messages.any { it.id == failedUserId && it.role == "user" }) { Text("重试上一条") }
-                    }
-                }
-            } else if (!busy && failedUserId > 0 && failedUserId !in pendingReplies && messages.any { it.id == failedUserId }) item {
-                TextButton(onClick = { send(true) }) { Text("继续请求上一条回复") }
             }
         }
         if (voiceStatus.isNotBlank() || playback != null) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {

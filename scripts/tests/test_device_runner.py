@@ -30,6 +30,18 @@ class DailyInstrumentationTest {
     @Test fun deniedNotificationPermissionRetainsDailyQuoteWithoutClaimingDelivery() {}
 }
 """
+# Mix current and legacy tests in the same classes to catch broad exclusions.
+VOICE_CASES = (
+    ('ui.ReviewedPetDeviceTest', 'desktopVoiceKeepsLauncherVisibleWhileRecording', False),
+    ('ui.PetConversationDeviceTest', 'desktopConversationSendsPersonaSpeaksAndReopensTheSavedAnswer', True),
+    ('voice.OfflineVoiceDeviceTest', 'silenceDoesNotTriggerAChat', True),
+    ('voice.OfflineVoiceDeviceTest', 'liveMandarinBlocksMatchTheRecordingAndCancelledAudioIsDiscarded', True),
+    ('voice.OfflineVoiceDeviceTest', 'mandarinAudioToHttpsAndSpokenReply', True),
+    ('voice.OfflineVoiceDeviceTest', 'realMicrophoneCanRecordStopAndRestartInForeground', False),
+    ('voice.PetSpeechDeviceTest', 'bundledAVoiceSynthesizesAndStops', True),
+    ('voice.PetSpeechDeviceTest', 'starvedTrackPlaysItsFinalShortBuffer', False),
+    ('voice.doubao.RealtimeConversationDeviceTest', 'microphoneAndPlaybackKeepBothRowsInSharedHistory', False),
+)
 
 ADB = r'''#!/usr/bin/env python3
 import json,os,sys
@@ -72,16 +84,20 @@ GRADLE = r'''#!/usr/bin/env python3
 import json,os,sys,xml.etree.ElementTree as ET
 from pathlib import Path
 p=Path('device-state.json');state=json.loads(p.read_text());args=sys.argv[1:]
+legacy=os.environ.get('FIXTURE_LEGACY')=='1'
 if ':app:installDebug' in args:
     for name in ('app/build/outputs/apk/debug/app-debug.apk','app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'):
         target=Path(name);target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(b'HOST FIXTURE, NOT AN ANDROID APK')
+    config=Path('app/build/generated/source/buildConfig/debug/com/cutedog/app/BuildConfig.java')
+    config.parent.mkdir(parents=True,exist_ok=True)
+    config.write_text('  public static final boolean LEGACY_SPEECH = '+str(legacy).lower()+';\n')
     state['installed']=['com.cutedog.app','com.cutedog.app.test'];p.write_text(json.dumps(state));print('fixture installation only');raise SystemExit(0)
 assert ':app:connectedDebugAndroidTest' in args
 assert '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true' in args
 assert '--rerun' in args and '--rerun-tasks' not in args
 denied=any(arg.startswith('-Pandroid.testInstrumentationRunnerArguments.class=') for arg in args)
 phase='denied' if denied else 'granted';state['phases'].append(phase)
-state['microphone']='granted'
+assert state['microphone']==('denied' if denied else 'granted')
 if state['api']>=33: assert state['notification']==('denied' if denied else 'granted')
 if state['api']>=31: assert state['exact']==('deny' if denied else 'allow')
 failure=os.environ.get('FIXTURE_FAIL_GRANTED')=='1' and not denied
@@ -94,6 +110,12 @@ if os.environ.get('FIXTURE_NO_XML')!='1':
         case=ET.SubElement(root,'testcase',classname=package+cls,name=method,time='0.01')
         if is_denied and (not denied or state['api']==26): ET.SubElement(case,'skipped',message='fixture expected permission phase')
         elif failure and method=='normalCase': ET.SubElement(case,'failure',message='fixture business assertion failure')
+    if not denied:
+        for cls,method,legacy_only in state['voice_cases']:
+            if method==os.environ.get('FIXTURE_OMIT'): continue
+            case=ET.SubElement(root,'testcase',classname='com.cutedog.app.'+cls,name=method,time='0.01')
+            if (legacy_only and not legacy) or method==os.environ.get('FIXTURE_SKIP'):
+                ET.SubElement(case,'skipped',message='fixture voice assumption')
     result=Path('app/build/outputs/androidTest-results/connected/debug/TEST-fixture.xml');result.parent.mkdir(parents=True,exist_ok=True);ET.ElementTree(root).write(result)
 if os.environ.get('FIXTURE_REMOVE_PACKAGES')=='1': state['installed']=[]
 if os.environ.get('FIXTURE_MUTATE_APK')=='1': Path('app/build/outputs/apk/debug/app-debug.apk').write_bytes(b'fixture changed APK bytes')
@@ -113,6 +135,10 @@ class DeviceRunnerHostTest(unittest.TestCase):
         (source / 'ReminderPersistenceTest.kt').write_text(SOURCE)
         (source / 'ReminderReliabilityTest.kt').write_text(SECOND_SOURCE)
         (source / 'DailyInstrumentationTest.kt').write_text(DAILY_SOURCE)
+        for cls in {test[0] for test in VOICE_CASES}:
+            package, name = cls.rsplit('.', 1)
+            methods = ''.join(f'    @Test fun {method}() {{}}\n' for owner, method, _ in VOICE_CASES if owner == cls)
+            (source / (name + '.kt')).write_text(f'package com.cutedog.app.{package}\nclass {name} {{\n{methods}}}\n')
         (self.root / 'bin').mkdir()
         for name, body in [('bin/adb', ADB), ('gradlew', GRADLE)]:
             path = self.root / name
@@ -123,9 +149,9 @@ class DeviceRunnerHostTest(unittest.TestCase):
         subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=Host Fixture', '-c',
                         'user.email=fixture@example.invalid', 'commit', '-qm', 'explicit host fixture'], check=True)
 
-    def run_fixture(self, api, **flags):
-        initial = {'api': api, 'installed': [], 'notification': 'denied', 'microphone':'denied', 'exact': 'default',
-                   'reinstalls': 0, 'phases': []}
+    def run_fixture(self, api, microphone='denied', **flags):
+        initial = {'api': api, 'installed': [], 'notification': 'denied', 'microphone': microphone, 'exact': 'default',
+                   'reinstalls': 0, 'phases': [], 'voice_cases': VOICE_CASES}
         (self.root / 'device-state.json').write_text(json.dumps(initial))
         env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'], ANDROID_SERIAL='')
         env.update(flags)
@@ -147,12 +173,43 @@ class DeviceRunnerHostTest(unittest.TestCase):
     def test_api35_grant_revoke_and_restore_preserve_exactly_two_phase_results(self):
         result, summary, state = self.run_fixture(35)
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertEqual(summary['phases']['granted']['counts']['skipped'], 3)
+        self.assertFalse(summary['legacySpeech'])
+        self.assertEqual(summary['phases']['granted']['counts']['skipped'], 8)
+        self.assertEqual(summary['phases']['granted']['counts']['passed'], 5)
         self.assertEqual(summary['phases']['denied']['counts']['passed'], 3)
         self.assertEqual(state['microphone'], 'denied')
         self.assertEqual(state['notification'], 'denied')
         self.assertEqual(state['exact'], 'default')
         self.assertEqual(state['reinstalls'], 0)
+
+    def test_bundled_legacy_build_runs_all_voice_tests_and_restores_original_grant(self):
+        result, summary, state = self.run_fixture(35, microphone='granted', FIXTURE_LEGACY='1')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertTrue(summary['legacySpeech'])
+        self.assertEqual(summary['phases']['granted']['counts']['skipped'], 3)
+        self.assertEqual(summary['phases']['granted']['counts']['passed'], 1 + len(VOICE_CASES))
+        self.assertEqual(state['microphone'], 'granted')
+
+    def test_unexpected_microphone_skip_fails_even_without_legacy_speech(self):
+        method = 'desktopVoiceKeepsLauncherVisibleWhileRecording'
+        result, summary, _ = self.run_fixture(35, FIXTURE_SKIP=method)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(summary['phases']['granted']['unexpectedSkipped'],
+                         ['com.cutedog.app.ui.ReviewedPetDeviceTest#' + method])
+
+    def test_bundled_legacy_build_rejects_skipping_a_legacy_test(self):
+        method = 'bundledAVoiceSynthesizesAndStops'
+        result, summary, _ = self.run_fixture(35, FIXTURE_LEGACY='1', FIXTURE_SKIP=method)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(summary['phases']['granted']['unexpectedSkipped'],
+                         ['com.cutedog.app.voice.PetSpeechDeviceTest#' + method])
+
+    def test_optional_test_must_still_be_reported_when_its_model_is_absent(self):
+        method = 'silenceDoesNotTriggerAChat'
+        result, summary, _ = self.run_fixture(35, FIXTURE_OMIT=method)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(summary['phases']['granted']['missingTests'],
+                         ['com.cutedog.app.voice.OfflineVoiceDeviceTest#' + method])
 
     def test_missing_packages_after_instrumentation_are_reinstalled_before_permission_mutation(self):
         result, summary, state = self.run_fixture(35, FIXTURE_REMOVE_PACKAGES='1')
@@ -177,7 +234,7 @@ class DeviceRunnerHostTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(state['phases'], ['granted', 'denied'])
         self.assertEqual(summary['phases']['granted']['counts']['total'], 0)
-        self.assertEqual(len(summary['phases']['granted']['missingTests']), 4)
+        self.assertEqual(len(summary['phases']['granted']['missingTests']), 4 + len(VOICE_CASES))
         self.assertEqual(summary['overallStatus'], 'failed')
 
     def test_apk_bytes_changing_between_phases_invalidates_provenance(self):

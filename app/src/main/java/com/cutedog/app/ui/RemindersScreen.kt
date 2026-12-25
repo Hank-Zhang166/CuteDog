@@ -1,6 +1,5 @@
 package com.cutedog.app.ui
 
-import android.app.DatePickerDialog
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -85,7 +84,6 @@ internal fun RemindersScreen(
     onQuickSave: (Reminder) -> Unit, onExpand: (String, Long?) -> Unit,
     createdId: Long, onBack: () -> Unit,
 ) {
-    val context = LocalContext.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val c = MaterialTheme.colorScheme
@@ -95,6 +93,7 @@ internal fun RemindersScreen(
     var prioritySort by rememberSaveable { mutableStateOf(false) }
     var category by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDate by rememberSaveable { mutableStateOf<String?>(null) }
+    var choosingDate by rememberSaveable { mutableStateOf(false) }
     var showFilters by rememberSaveable { mutableStateOf(false) }
     var backups by rememberSaveable { mutableStateOf(false) }
     var missed by rememberSaveable { mutableStateOf(false) }
@@ -119,6 +118,12 @@ internal fun RemindersScreen(
         }
     }
     val filtered = category != null || selectedDate != null || prioritySort
+    if (choosingDate) DateWheelDialog("按日期查找", selectedDate?.let(LocalDate::parse) ?: plan.today,
+        onDismiss = { choosingDate = false }) { day, _ ->
+        selectedDate = day.toString()
+        if (filter in 1..3) filter = 0
+        choosingDate = false
+    }
     Column(Modifier.fillMaxSize().testTag("reminders_screen")) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 14.dp, top = 10.dp, bottom = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -126,11 +131,7 @@ internal fun RemindersScreen(
             Text("备忘录", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             IconButton(onClick = {
                 hideIme()
-                val day = selectedDate?.let(LocalDate::parse) ?: plan.today
-                DatePickerDialog(context, { _, y, m, d ->
-                    selectedDate = LocalDate.of(y, m + 1, d).toString()
-                    if (filter in 1..3) filter = 0
-                }, day.year, day.monthValue - 1, day.dayOfMonth).show()
+                choosingDate = true
             }, modifier = Modifier.creamCard(24.dp).semantics { contentDescription = "按日期查找" }) {
                 MemoGlyph(MemoIcon.CALENDAR, tint = c.primary)
             }

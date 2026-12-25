@@ -1,7 +1,5 @@
 package com.cutedog.app.ui
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -29,14 +27,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cutedog.app.data.Reminder
 import com.cutedog.app.life.MemoVoice
 import com.cutedog.app.reminder.ReminderDraftParser
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
@@ -77,7 +73,7 @@ internal fun ReminderEditor(
     var details by rememberSaveable { mutableStateOf(original?.details.orEmpty()) }
     var dueAt by rememberSaveable { mutableLongStateOf(original?.dueAt ?: initialDueAt ?: nextHour) }
     var needsTime by rememberSaveable { mutableStateOf(voice != null && initialDueAt == null) }
-    var lead by rememberSaveable { mutableStateOf((original?.leadMinutes ?: 0).toString()) }
+    var lead by rememberSaveable { mutableIntStateOf(original?.leadMinutes ?: 0) }
     var repeat by rememberSaveable { mutableStateOf(original?.repeat ?: "none") }
     var priority by rememberSaveable { mutableIntStateOf(original?.priority ?: 2) }
     var category by rememberSaveable { mutableStateOf(original?.category ?: "生活") }
@@ -95,17 +91,16 @@ internal fun ReminderEditor(
 
     fun save() {
         if (savingNow) return
-        val minutes = lead.toIntOrNull()
         error = when {
             title.isBlank() -> "请给事项起个名字。"
             needsTime -> "请先选择提醒时间。"
             dueAt <= System.currentTimeMillis() && dueAt != original?.dueAt -> "请选择将来的提醒时间。"
-            minutes == null || minutes !in 0..10080 -> "提前量应在 0 到 10080 分钟之间。"
+            lead !in 0..10080 -> "最多可以提前 7 天提醒。"
             category.isBlank() -> "请填写分类。"
             else -> null
         }
         if (error != null) {
-            if (minutes == null || minutes !in 0..10080 || category.isBlank()) expanded = true
+            if (lead !in 0..10080 || category.isBlank()) expanded = true
             if (title.isBlank()) titleFocus.requestFocus()
             return
         }
@@ -113,7 +108,7 @@ internal fun ReminderEditor(
         val changedTime = base.dueAt != dueAt
         onSave(base.copy(
             title = title.trim(), details = details.trim(), dueAt = dueAt,
-            leadMinutes = requireNotNull(minutes), repeat = repeat, priority = priority,
+            leadMinutes = lead, repeat = repeat, priority = priority,
             category = category.trim(), snoozedUntil = 0,
             anchorDay = if (changedTime) 0 else base.anchorDay,
             anchorTime = if (changedTime) "" else base.anchorTime,
@@ -291,7 +286,7 @@ internal fun ReminderEditor(
                     Column(Modifier.weight(1f)) {
                         Text("更多设置", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            listOf(category, urgency, repeatLabel(repeat), if (lead == "0") "准时" else "提前 ${lead} 分钟").joinToString(" · "),
+                            listOf(category, urgency, repeatLabel(repeat), leadLabel(lead)).joinToString(" · "),
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant
                         )
@@ -323,14 +318,7 @@ internal fun ReminderEditor(
                                 CreamChip(repeat == value, { repeat = value }, label = { Text(repeatLabel(value)) }, enabled = !saving)
                             }
                         }
-                        CreamField(
-                            lead, { lead = it.filter(Char::isDigit).take(5); error = null },
-                            modifier = Modifier.fillMaxWidth().testTag("reminder_lead"),
-                            label = { Text("提前提醒（分钟，0 为准时）") }, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                            shape = fieldShape, enabled = !saving
-                        )
+                        LeadField(lead, enabled = !saving) { lead = it; error = null }
                         Text(
                             "精确提醒需要系统授权。未授权时会采用系统允许的非精确提醒，重启后恢复未完成事项。",
                             style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant
@@ -395,24 +383,16 @@ private fun ReminderDateTimePicker(dueAt: Long, onDismiss: () -> Unit, onPick: (
     val context = LocalContext.current
     val zone = ZoneId.systemDefault()
     val selected = Instant.ofEpochMilli(dueAt).atZone(zone)
-    var day by rememberSaveable { mutableStateOf<String?>(null) }
-    DisposableEffect(day, context) {
-        val date = day?.let(LocalDate::parse)
-        val picker = if (date == null) {
-            DatePickerDialog(context, { _, y, m, d ->
-                day = LocalDate.of(y, m + 1, d).toString()
-            }, selected.year, selected.monthValue - 1, selected.dayOfMonth)
+    DateWheelDialog("提醒时间", selected.toLocalDate(), time = selected.toLocalTime(),
+        onDismiss = onDismiss) { day, time ->
+        val wall = day.atTime(requireNotNull(time))
+        val offsets = zone.rules.getValidOffsets(wall)
+        if (offsets.isEmpty()) {
+            context.message("所选时间处于夏令时跳转空档，请选择其他时间。")
         } else {
-            TimePickerDialog(context, { _, h, m ->
-                val time = date.atTime(h, m)
-                if (zone.rules.getValidOffsets(time).isEmpty()) {
-                    context.message("所选时间处于夏令时跳转空档，请选择其他时间。")
-                    onDismiss()
-                } else onPick(time.atZone(zone).toInstant().toEpochMilli())
-            }, selected.hour, selected.minute, true)
+            // Keep the original occurrence when reopening an alarm during the fall-back overlap.
+            val offset = if (selected.offset in offsets) selected.offset else offsets.first()
+            onPick(wall.toInstant(offset).toEpochMilli())
         }
-        picker.setOnCancelListener { onDismiss() }
-        picker.show()
-        onDispose { picker.dismiss() }
     }
 }

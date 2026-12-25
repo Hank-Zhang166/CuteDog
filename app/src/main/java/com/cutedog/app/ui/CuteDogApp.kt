@@ -52,8 +52,8 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
     val repository = remember { ReminderRepository(context.applicationContext) }
     val scheduler = remember { ReminderScheduler(context.applicationContext) }
     val daily = remember { DailyRepository(context.applicationContext) }
-    var tab by rememberSaveable { mutableIntStateOf(if (initialReminderId > 0) 1 else 0) }
-    var section by rememberSaveable { mutableStateOf<LifeSection?>(null) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var section by rememberSaveable { mutableStateOf(if (initialReminderId > 0) LifeSection.MEMO else null) }
     fun navigate(index: Int, target: LifeSection? = null) {
         currentReview = null
         section = target
@@ -133,14 +133,14 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
     }
     LaunchedEffect(initialReminderId, openDaily, launchSequence, openChat, showMissed, lifePage) {
         if (openDaily) { navigate(0); editorVisible = false }
-        if (openChat) { navigate(2); editorVisible = false }
+        if (openChat) { navigate(1); editorVisible = false }
         LifeSection.entries.firstOrNull { it.key == lifePage }?.let {
-            navigate(1, it)
+            navigate(0, it)
             editorVisible = false
         }
-        if (showMissed) { navigate(1, LifeSection.MEMO); missedVisible = true }
+        if (showMissed) { navigate(0, LifeSection.MEMO); missedVisible = true }
         if (initialReminderId > 0) {
-            navigate(1, LifeSection.MEMO)
+            navigate(0, LifeSection.MEMO)
             editorDraftToken = java.util.UUID.randomUUID().toString()
             editingId = initialReminderId
             editing = withContext(Dispatchers.IO) { repository.get(initialReminderId) }
@@ -165,7 +165,7 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
     fun showReview(request: VoiceReview) {
         val action = request.action
         val page = LifeSection.entries.firstOrNull { it.key == action.page } ?: return
-        navigate(1, page)
+        navigate(0, page)
         currentReview = request
         missedVisible = false
         occurrenceId = 0
@@ -206,7 +206,7 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
         if (!item.completed && item.repeat != "none") occurrenceId = item.id else completeGroup(item)
     }
     val keyboardOpen = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-    val labels = listOf("首页", "日常", "陪伴", "小狗")
+    val labels = listOf("首页", "陪伴", "小狗")
     val visibleItems = if (changing.isEmpty()) items else items.map { old ->
         changing[old.id]?.let { old.copy(completed = it) } ?: old
     }
@@ -228,7 +228,8 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 1000.dp).fillMaxSize().arrive(section ?: tab)) {
+            Column(Modifier.widthIn(max = 1000.dp).fillMaxSize()
+                .then(if (tab == 1) Modifier else Modifier.arrive(section ?: tab))) {
             if (loadError != null) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -238,11 +239,9 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
                 }
             }
             if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            when (tab) {
-                0 -> HomeScreen(visibleItems, quote, { edit(null) }, { navigate(1, LifeSection.MEMO) }, { navigate(2) }, { navigate(3) }, { edit(it) }, { complete(it) }, {
-                    quote?.let { current -> scope.launch { withContext(Dispatchers.IO) { daily.toggleFavorite(current.id) }; revision++ } }
-                })
-                1 -> LifeScreen(section, visibleItems.count { !it.completed }, { navigate(1, it) }, currentReview) { back ->
+            val page = section
+            when {
+                page != null -> LifeScreen(page, { navigate(0) }, currentReview) { back ->
                     memoState.SaveableStateProvider("memo") {
                         RemindersScreen(visibleItems, { edit(null) }, { edit(it) }, { complete(it) }, { revision++ },
                             quickText, { quickText = it }, savingReminder, { item ->
@@ -254,7 +253,12 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
                             }, { title, time -> edit(null, title, time) }, createdId, back)
                     }
                 }
-                2 -> ChatScreen()
+                tab == 0 -> HomeScreen(visibleItems, quote, onAdd = { edit(null) },
+                    onTool = { navigate(0, it) }, onChat = { navigate(1) }, onPetSettings = { navigate(2) },
+                    onEdit = { edit(it) }, onComplete = { complete(it) }, onFavorite = {
+                        quote?.let { current -> scope.launch { withContext(Dispatchers.IO) { daily.toggleFavorite(current.id) }; revision++ } }
+                    })
+                tab == 1 -> ChatScreen()
                 else -> SettingsScreen(onNotificationPermission = { requestNotifications() }, onRefresh = { revision++ })
             }
             }

@@ -35,7 +35,7 @@ internal fun OnboardingScreen(onFinish: () -> Unit) {
     val headings = listOf("你好，我是${prefs.name}", "记住小事，腾出心情", "把陪伴带到屏幕上", "你来决定，记住什么", "我们慢慢来")
     val descriptions = listOf(
         "一只住在手机里的萨摩耶。你可以轻轻摸摸我，也可以只是让我安静地陪一会儿。",
-        "在「日常」里可以直接打字。连接豆包后，按住麦克风说一句，松手就会打开草稿。核对后点保存。",
+        "点首页的「备忘录」就能打字记录。连接豆包后，按住麦克风说一句，松手就会打开草稿。核对后点保存。",
         "在「小狗」里开启悬浮窗。以后点桌面上的 CuteDog 图标，我就会出现。轻点头、腿或尾巴，试试我的反应。",
         "聊天需要连接你选择的模型服务。普通聊天会携带近期对话，长期记忆默认关闭。",
         "选一个舒服的节奏。以后想调整，随时去「小狗」里看看。"
@@ -66,7 +66,7 @@ internal fun OnboardingScreen(onFinish: () -> Unit) {
                                 }
                             }
                             Text("第一次见面", style = MaterialTheme.typography.titleMedium)
-                            Text("备忘录、纪念日、今天吃什么……六个小工具都在「日常」，没有网络也能用。想让我住到桌面上，去「小狗」里设置就好。",
+                            Text("备忘录、纪念日、今天吃什么……六个小工具都在首页最上方，没有网络也能用。想让我住到桌面上，去「小狗」里设置就好。",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                         1 -> IntroCard(LifeSection.MEMO, "试着这样说", "“明天九点提醒我，明晚五点开会。”",

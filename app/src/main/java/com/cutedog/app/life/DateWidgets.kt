@@ -1,9 +1,9 @@
 package com.cutedog.app.life
 
 import com.cutedog.app.ui.CreamButton
+import com.cutedog.app.ui.DateWheelDialog
 
 import android.Manifest
-import android.app.DatePickerDialog
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
@@ -47,7 +47,6 @@ import com.cutedog.app.ui.creamCard
 import com.cutedog.app.ui.message
 import kotlinx.coroutines.delay
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 internal val dateLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日")
@@ -117,23 +116,14 @@ internal fun DayPicker(
     label: String, day: LocalDate, latest: LocalDate? = null,
     awaitingChoice: Boolean = false, change: (LocalDate) -> Unit
 ) {
-    val context = LocalContext.current
     var picking by rememberSaveable { mutableStateOf(false) }
     CreamButton({ picking = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(label, Modifier.weight(1f))
         Text(if (awaitingChoice) "点选日期  ›" else day.format(dateLabel) + "  ›")
     }
-    if (picking) {
-        DisposableEffect(day, latest, context) {
-            val dialog = DatePickerDialog(context, { _, y, m, d ->
-                change(LocalDate.of(y, m + 1, d))
-            }, day.year, day.monthValue - 1, day.dayOfMonth)
-            if (latest != null) dialog.datePicker.maxDate =
-                latest.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-            dialog.setOnDismissListener { picking = false }
-            dialog.show()
-            onDispose { dialog.setOnDismissListener(null); dialog.dismiss() }
-        }
+    if (picking) DateWheelDialog(label, day, latest, onDismiss = { picking = false }) { selected, _ ->
+        change(selected)
+        picking = false
     }
 }
 

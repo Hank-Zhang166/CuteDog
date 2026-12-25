@@ -10,6 +10,8 @@ import android.os.ParcelFileDescriptor
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.cutedog.app.MainActivity
@@ -66,16 +68,19 @@ class ProductFlowsTest {
     }
     @get:Rule val rules: RuleChain = RuleChain.outerRule(isolate).around(compose)
 
-    @Test fun allFourTabsExposeTheirRealScreens() {
+    @Test fun threeTabsExposeTheirRealScreensAndSixHomeTools() {
         compose.onNodeWithTag("nav_0").performClick()
         compose.onNodeWithTag("home_screen").assertIsDisplayed()
-        compose.onNodeWithTag("nav_1").performClick()
-        compose.onNodeWithTag("life_hub").assertIsDisplayed()
+        compose.onNodeWithTag("nav_3").assertDoesNotExist()
+        compose.onNodeWithText("日常").assertDoesNotExist()
+        for (section in LifeSection.entries) {
+            compose.onNodeWithTag("life_" + section.key).assertIsDisplayed()
+        }
         compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminders_screen").assertIsDisplayed()
-        compose.onNodeWithTag("nav_2").performClick()
+        compose.onNodeWithTag("nav_1").performClick()
         compose.onNodeWithTag("chat_input").assertIsDisplayed()
-        compose.onNodeWithTag("nav_3").performClick()
+        compose.onNodeWithTag("nav_2").performClick()
         compose.onNodeWithTag("pet_settings_screen").assertIsDisplayed()
         compose.onNodeWithTag("pet_regions").performScrollTo().assertIsDisplayed()
     }
@@ -117,7 +122,7 @@ class ProductFlowsTest {
             !dates.gentleReminder && choices.all.isEmpty() && store.list().isEmpty())
         val name = fixture("钥匙")
         fun open(key: String) {
-            compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("nav_0").performClick()
             compose.onNodeWithTag("life_$key").performScrollTo().performClick()
             compose.onNodeWithTag("page_$key").assertIsDisplayed()
         }
@@ -129,7 +134,7 @@ class ProductFlowsTest {
             tap("今天结束")
             assertNotNull(dates.cycles.single().end)
             compose.onNodeWithTag("life_back").performClick()
-            compose.onNodeWithTag("life_hub").assertIsDisplayed()
+            compose.onNodeWithTag("home_tools").assertIsDisplayed()
             open("anniversary")
             tap("＋ 记一个日子")
             compose.onAllNodes(hasSetTextAction())[0].performTextInput(prefix)
@@ -137,6 +142,11 @@ class ProductFlowsTest {
             tap("保存")
             compose.onNodeWithText(fixture("信")).assertExists()
             open("items")
+            compose.waitUntil(5000) { compose.onAllNodesWithTag("item_add").fetchSemanticsNodes().isNotEmpty() }
+            val button = compose.onNodeWithTag("item_add").assertHeightIsAtLeast(56.dp)
+                .assertWidthIsAtLeast(232.dp).fetchSemanticsNode().boundsInRoot
+            val page = compose.onNodeWithTag("page_items").fetchSemanticsNode().boundsInRoot
+            assertEquals(page.center.x, button.center.x, 2f)
             tap("记位置")
             compose.onNodeWithText("物品").performTextInput(name)
             compose.onNodeWithText("放在哪里").performTextInput("蓝色抽屉")
@@ -179,7 +189,9 @@ class ProductFlowsTest {
         compose.onNodeWithText("取消").performClick()
         compose.waitUntil(5000) { compose.onAllNodesWithTag("reminder_save").fetchSemanticsNodes().isEmpty() }
         assertEquals(before, repository.list())
-        speak("明天九点提醒我要在明晚5点开会", "确认语音备忘录")
+        speak("明晚五点开会，明天九点提醒我", "确认语音备忘录")
+        compose.onNodeWithTag("reminder_title").assertTextContains("17:00 开会", substring = true)
+        compose.onNodeWithTag("reminder_time").assertTextContains("09:00", substring = true)
         compose.onNodeWithTag("reminder_title").performTextReplacement(fixture("17:00 开会"))
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("reminder_title").assertTextContains(fixture("17:00 开会"))
@@ -190,13 +202,80 @@ class ProductFlowsTest {
         assertEquals(fixture("17:00 开会"), reminders().single().title)
     }
 
+    @Test fun reopeningCompanionStartsAtTheLatestMessageEvenAfterReadingHistory() {
+        val repo = ChatRepository(context)
+        val ids = mutableListOf<Long>()
+        try {
+            repeat(22) { i -> ids += repo.add(if (i % 2 == 0) "user" else "assistant", fixture("聊天记录 $i")).id }
+            repeat(2) {
+                compose.onNodeWithTag("nav_1").performClick()
+                compose.waitUntil(5000) { compose.onAllNodesWithTag("chat_message_${ids.last()}").fetchSemanticsNodes().isNotEmpty() }
+                compose.onNodeWithTag("chat_message_${ids.last()}").assertIsDisplayed()
+                compose.onNodeWithTag("chat_message_${ids.first()}").assertDoesNotExist()
+                val newest = compose.onNodeWithTag("chat_message_${ids.last()}").fetchSemanticsNode().boundsInRoot
+                val previous = compose.onNodeWithTag("chat_message_${ids[20]}").fetchSemanticsNode().boundsInRoot
+                assertTrue("Newest reply should appear below the question", newest.top >= previous.bottom)
+                compose.onNodeWithTag("chat_messages").performScrollToIndex(21)
+                compose.onNodeWithTag("chat_message_${ids.first()}").assertIsDisplayed()
+                compose.onNodeWithTag("nav_0").performClick()
+            }
+        } finally {
+            ids.forEach { repo.deleteMessage(it) }
+        }
+    }
+
+    @Test fun dateAndMinuteWheelsRespectLeapYearsAndCancel() {
+        speak("明早九点提醒我带钥匙", "确认语音备忘录")
+        fun select(wheel: String, value: Int) {
+            compose.onNodeWithTag("wheel_$wheel").performSemanticsAction(SemanticsActions.SetProgress) { it(value.toFloat()) }
+            compose.waitForIdle()
+        }
+        compose.onNodeWithTag("reminder_time").performScrollTo().performClick()
+        select("hour", 18)
+        compose.onNodeWithTag("wheel_cancel").performClick()
+        compose.onNodeWithTag("reminder_time").assertTextContains("09:00", substring = true).performClick()
+        select("year", 2032)
+        select("month", 2)
+        select("day", 29)
+        select("hour", 16)
+        select("minute", 37)
+        select("year", 2033)
+        compose.onNodeWithTag("wheel_day").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "28 日"))
+        compose.onNodeWithTag("wheel_confirm").assertIsEnabled().performClick()
+        compose.onNodeWithTag("reminder_time").assertTextContains("16:37", substring = true)
+        compose.onNodeWithText("取消").performClick()
+    }
+
+    @Test fun mealPresetCanBeEnabledInPlaceAndDisabledAfterReopening() {
+        val choices = context.getSharedPreferences("daily_choices", 0)
+        assumeTrue("Use a fresh menu", !choices.contains("menus"))
+        val dish = "香菇烧卖"
+        fun tapDish(tag: String) {
+            compose.onNodeWithTag("meal_list").performScrollToNode(hasTestTag(tag))
+            compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().performClick()
+        }
+        try {
+            compose.onNodeWithTag("life_food").performScrollTo().performClick()
+            compose.onNodeWithText("早餐").performClick()
+            compose.onNodeWithText("补充菜品").assertDoesNotExist()
+            tapDish("meal_enable_$dish")
+            compose.onNodeWithTag("life_back").performClick()
+            compose.onNodeWithTag("life_food").performScrollTo().performClick()
+            tapDish("meal_disable_$dish")
+            compose.onNodeWithTag("meal_list").performScrollToNode(hasTestTag("meal_enable_$dish"))
+            compose.onNodeWithTag("meal_enable_$dish").assertIsDisplayed()
+        } finally {
+            choices.edit().remove("menus").apply()
+        }
+    }
+
     @Test fun builtInSamplesStayOutOfTheUsersRecords() {
         val dates = DateBook(context)
         val store = ItemStore.get(context)
         val repo = ReminderRepository(context)
         assumeTrue("Requires unused examples", dates.marks.isEmpty() && store.list().isEmpty() && repo.list().isEmpty())
         fun open(page: String) {
-            compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("nav_0").performClick()
             compose.onNodeWithTag("life_$page").performScrollTo().performClick()
         }
         fun cancel() {
@@ -308,7 +387,7 @@ class ProductFlowsTest {
     }
 
     @Test fun recreationDuringNewSaveDoesNotInsertTwice() {
-        compose.onNodeWithTag("nav_1").performClick()
+        compose.onNodeWithTag("nav_0").performClick()
         compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminder_new").performClick()
         compose.onNodeWithTag("reminder_title").performTextInput(fixture("只保存一次"))
@@ -321,7 +400,7 @@ class ProductFlowsTest {
     }
 
     @Test fun createReadEditAndDeleteExplicitMemory() {
-        compose.onNodeWithTag("nav_2").performClick()
+        compose.onNodeWithTag("nav_1").performClick()
         compose.onNodeWithTag("chat_memories").performClick()
         compose.onNodeWithTag("memory_input").performTextInput(fixture("我正在学习日语"))
         compose.onNodeWithTag("memory_save").performClick()
@@ -351,15 +430,15 @@ class ProductFlowsTest {
             compose.waitUntil(10000) { compose.activity.resources.configuration.fontScale >= 1.45f }
             compose.activityRule.scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
             compose.waitUntil(10000) { compose.activity.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
-            compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("nav_0").performClick()
             compose.onNodeWithTag("life_memo").performClick()
             compose.onNodeWithTag("reminder_new").assertIsDisplayed().performClick()
             compose.onNodeWithTag("reminder_title").performTextInput(fixture("大字与横屏可编辑"))
             compose.onNodeWithTag("reminder_save").assertIsDisplayed().performClick()
             compose.waitUntil(5000) { reminders().any { it.title == fixture("大字与横屏可编辑") } }
-            compose.onNodeWithTag("nav_3").performClick()
-            compose.onNodeWithTag("pet_gestures").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("nav_2").performClick()
+            compose.onNodeWithTag("pet_gestures").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("nav_1").performClick()
             compose.onNodeWithTag("chat_memories").performClick()
             compose.onNodeWithTag("memory_list").performScrollToNode(hasTestTag("memory_input"))
             compose.onNodeWithTag("memory_input").assertIsDisplayed().performTextInput(fixture("大字横屏记忆"))
@@ -367,7 +446,7 @@ class ProductFlowsTest {
             compose.onNodeWithTag("memory_save").assertIsDisplayed().performClick()
             compose.waitUntil(5000) { memories().any { it.text == fixture("大字横屏记忆") } }
             compose.onNodeWithText("关闭").performClick()
-            compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("nav_0").performClick()
             compose.onNodeWithTag("life_memo").performClick()
             compose.onNodeWithTag("reminders_list").performScrollToNode(hasTestTag("reminder_delivery"))
             compose.onNodeWithTag("reminder_delivery").performScrollTo().performClick()
@@ -382,7 +461,7 @@ class ProductFlowsTest {
 
     private fun createReminder(label: String) {
         val title = fixture(label)
-        compose.onNodeWithTag("nav_1").performClick()
+        compose.onNodeWithTag("nav_0").performClick()
         compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminder_new").performClick()
         compose.onNodeWithTag("reminder_title").performTextInput(title)

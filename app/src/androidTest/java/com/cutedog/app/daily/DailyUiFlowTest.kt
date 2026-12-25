@@ -1,7 +1,7 @@
 package com.cutedog.app.daily
 
 import android.graphics.Bitmap
-import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.view.ViewCompat
@@ -27,12 +27,12 @@ class DailyUiFlowTest {
         val today = fixture.repository.today()
         compose.onNodeWithTag("nav_0").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("daily_favorite").fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithTag("daily_favorite").performScrollTo().assertTextEquals("珍藏 ♡").performClick()
+        compose.onNodeWithTag("daily_favorite").performScrollTo().assertTextEquals("♡ 珍藏").performClick()
         compose.waitUntil(5_000) { fixture.repository.favorites().any { it.id == today.id } }
         compose.activityRule.scenario.recreate()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("daily_favorite").fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithTag("daily_favorite").performScrollTo().assertTextEquals("已珍藏 ♥")
-        compose.onNodeWithTag("nav_3").performClick()
+        compose.onNodeWithTag("daily_favorite").performScrollTo().assertTextEquals("♥ 已珍藏")
+        compose.onNodeWithTag("nav_2").performClick()
         compose.onNodeWithTag("daily_history").performScrollTo().performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithText(today.text).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("daily_history_list").performScrollToNode(hasText(yesterday.text))
@@ -48,7 +48,7 @@ class DailyUiFlowTest {
         compose.activityRule.scenario.recreate()
         compose.onNodeWithTag("nav_0").performClick()
         compose.waitUntil(5_000) { compose.onAllNodesWithTag("daily_favorite").fetchSemanticsNodes().size == 1 }
-        compose.onNodeWithTag("daily_favorite").performScrollTo().assertTextEquals("珍藏 ♡")
+        compose.onNodeWithTag("daily_favorite").performScrollTo().assertTextEquals("♡ 珍藏")
         assertTrue(fixture.repository.history().any { it.date == yesterday.date })
         assertFalse(fixture.repository.today().favorite)
         saveScreen("favoriteHistory", "after-unfavorite")
@@ -56,20 +56,13 @@ class DailyUiFlowTest {
 
     @Test fun dailySettingsControlsPersistEnabledHourAndQuietHoursAfterRecreation() = captureFailure("dailySettings") {
         fixture.requireGrantedNotifications()
-        compose.onNodeWithTag("nav_3").performClick()
+        compose.onNodeWithTag("nav_2").performClick()
         compose.onNodeWithTag("daily_enabled").performScrollTo().assertIsOff().performClick()
         compose.waitUntil(5_000) { DailySettings(fixture.context).enabled }
-        compose.onNodeWithTag("daily_hour").performScrollTo().performTextReplacement("23")
-        compose.onNodeWithTag("daily_quiet_start").performScrollTo().performTextReplacement("22")
-        compose.onNodeWithTag("daily_quiet_end").performScrollTo().performTextReplacement("8")
-        // These numeric fields expose ImeAction.Default. Use the actual visible save
-        // control instead of inventing a Done action that the product never declared.
-        // On API26 the IME resize can move the save target below the navigation bar
-        // after performScrollTo. Dismiss the real keyboard and observe its window state
-        // before scrolling again; saving and persistence still use the product controls.
-        compose.activityRule.scenario.onActivity { activity ->
-            activity.getSystemService(InputMethodManager::class.java)
-                .hideSoftInputFromWindow(activity.window.decorView.windowToken, 0)
+        for ((tag, hour) in listOf("daily_hour" to 23, "daily_quiet_start" to 22, "daily_quiet_end" to 8)) {
+            compose.onNodeWithTag(tag).performScrollTo().performClick()
+            compose.onNodeWithTag("wheel_hour").performSemanticsAction(SemanticsActions.SetProgress) { it(hour.toFloat()) }
+            compose.onNodeWithTag("wheel_confirm").performClick()
         }
         compose.waitUntil(5_000) { !imeVisible() }
         compose.waitForIdle()
@@ -81,14 +74,14 @@ class DailyUiFlowTest {
             settings.hour == 23 && settings.quietStart == 22 && settings.quietEnd == 8
         }
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithTag("nav_3").performClick()
-        compose.onNodeWithTag("daily_hour").performScrollTo().assertTextContains("23")
-        compose.onNodeWithTag("daily_quiet_start").performScrollTo().assertTextContains("22")
-        compose.onNodeWithTag("daily_quiet_end").performScrollTo().assertTextContains("8")
+        compose.onNodeWithTag("nav_2").performClick()
+        compose.onNodeWithTag("daily_hour").performScrollTo().assertTextContains("23:00", substring = true)
+        compose.onNodeWithTag("daily_quiet_start").performScrollTo().assertTextContains("22:00", substring = true)
+        compose.onNodeWithTag("daily_quiet_end").performScrollTo().assertTextContains("08:00", substring = true)
         compose.onNodeWithTag("daily_enabled").performScrollTo().assertIsOn().performClick()
         compose.waitUntil(5_000) { !DailySettings(fixture.context).enabled }
         compose.activityRule.scenario.recreate()
-        compose.onNodeWithTag("nav_3").performClick()
+        compose.onNodeWithTag("nav_2").performClick()
         compose.onNodeWithTag("daily_enabled").performScrollTo().assertIsOff()
         assertEquals(23, DailySettings(fixture.context).hour)
         saveScreen("dailySettings", "after-disable-and-recreate")

@@ -161,9 +161,17 @@ staged_apks="$(mktemp -d "${TMPDIR:-/tmp}/cutedog-tested-apks.XXXXXX")"
 cp app/build/outputs/apk/debug/app-debug.apk "$staged_apks/application.apk"
 cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$staged_apks/instrumentation.apk"
 python3 - "$output" <<'PY'
-import hashlib,json,sys
+import hashlib,json,re,sys
 from pathlib import Path
 root=Path(sys.argv[1]);values={}
+# Use the flag generated for this debug build. Do not infer the feature from a
+# Gradle default, requested property, runner output, or the number of skipped tests.
+config=Path('app/build/generated/source/buildConfig/debug/com/cutedog/app/BuildConfig.java')
+flags=re.findall(r'^\s*public static final boolean LEGACY_SPEECH\s*=\s*(true|false)\s*;',config.read_text(),re.M)
+if len(flags)!=1: raise SystemExit('Expected one LEGACY_SPEECH boolean in '+str(config))
+metadata=json.loads((root/'summary.json').read_text())
+metadata['legacySpeech']=flags[0]=='true'
+(root/'summary.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2)+'\n')
 for label,path in [('application','app/build/outputs/apk/debug/app-debug.apk'),('instrumentation','app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')]:
     p=Path(path)
     if not p.is_file(): raise SystemExit('Missing actual built APK: '+path)
@@ -260,6 +268,18 @@ for source in Path('app/src/androidTest/java').rglob('*.kt'):
             discovered.add(package.group(1)+'.'+cls.group(1)+'#'+method)
 expected=discovered if phase=='granted' else expected_denied
 expected_skip=expected_denied if phase=='granted' else {name for name in expected_denied if (('ExactAlarm' in name and api<31) or ('Notification' in name and api<33))}
+metadata=json.loads((root/'summary.json').read_text())
+if phase=='granted' and not metadata['legacySpeech']:
+    # These five methods start with assumeTrue(BuildConfig.LEGACY_SPEECH).
+    # Keep discovering and running them: missing XML records must still fail.
+    # Other tests in these same classes exercise the current mic and playback.
+    expected_skip=expected_skip | {
+        'com.cutedog.app.ui.PetConversationDeviceTest#desktopConversationSendsPersonaSpeaksAndReopensTheSavedAnswer',
+        'com.cutedog.app.voice.OfflineVoiceDeviceTest#silenceDoesNotTriggerAChat',
+        'com.cutedog.app.voice.OfflineVoiceDeviceTest#liveMandarinBlocksMatchTheRecordingAndCancelledAudioIsDiscarded',
+        'com.cutedog.app.voice.OfflineVoiceDeviceTest#mandarinAudioToHttpsAndSpokenReply',
+        'com.cutedog.app.voice.PetSpeechDeviceTest#bundledAVoiceSynthesizesAndStops',
+    }
 results_root=Path('app/build/outputs/androidTest-results/connected')
 cases=[]; parse_errors=[]; files=[]
 for report in sorted(results_root.rglob('TEST-*.xml')) if results_root.exists() else []:
@@ -284,7 +304,7 @@ ui_files=sorted(str(p.relative_to(out)) for p in (out/'ui-failures').rglob('*') 
 daily_files=sorted(str(p.relative_to(out)) for p in (out/'daily-evidence').rglob('*') if p.is_file()) if (out/'daily-evidence').exists() else []
 summary={'phase':phase,'api':api,'status':'passed' if passed else 'failed','gradleExitCode':rc,'apksUnchanged':apks_unchanged,'counts':counts,'expectedTests':len(expected),'expectedSkipped':sorted(expected_skip),'unexpectedSkipped':unexpected_skips,'expectedSkipNotObserved':missing_required_skips,'missingTests':missing,'unexpectedTests':unexpected,'duplicateTests':duplicates,'xmlParseErrors':parse_errors,'junitFiles':files,'testCases':cases,'uiFailureEvidenceFiles':ui_files,'dailyEvidenceFiles':daily_files,'capturedAt':datetime.datetime.now(datetime.timezone.utc).isoformat()}
 (out/'summary.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n')
-metadata=json.loads((root/'summary.json').read_text());metadata['phases'][phase]=summary;(root/'summary.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2)+'\n')
+metadata['phases'][phase]=summary;(root/'summary.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2)+'\n')
 log=out/'selected-logcat.txt'
 if log.exists():
     lines=log.read_text(errors='replace').splitlines();log.write_text('\n'.join(lines[-1000:])+'\n')
@@ -295,8 +315,9 @@ PY
   ensure_packages
 }
 
-# Phase 1 runs every current test. Denied-only tests must explicitly skip, not silently pass.
+# Grant the mic before the first test, independent of instrumentation ordering.
 stage grant_permissions
+adb_cmd shell pm grant "$package" android.permission.RECORD_AUDIO
 if ((api >= 33)); then adb_cmd shell pm grant "$package" android.permission.POST_NOTIFICATIONS; fi
 if ((api >= 31)); then adb_cmd shell cmd appops set "$package" SCHEDULE_EXACT_ALARM allow; fi
 run_phase granted
@@ -305,6 +326,7 @@ stage revoke_permissions
 # Also terminate any leftover app/runner process after a failed Gradle run, on this disposable device only.
 adb_cmd shell am force-stop "$package"
 adb_cmd shell am force-stop "$package.test"
+adb_cmd shell pm revoke "$package" android.permission.RECORD_AUDIO
 if ((api >= 33)); then adb_cmd shell pm revoke "$package" android.permission.POST_NOTIFICATIONS; fi
 if ((api >= 31)); then adb_cmd shell cmd appops set "$package" SCHEDULE_EXACT_ALARM deny; fi
 run_phase denied

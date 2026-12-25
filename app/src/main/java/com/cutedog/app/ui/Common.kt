@@ -61,12 +61,6 @@ internal fun NavGlyph(index: Int, active: Boolean, color: androidx.compose.ui.gr
                 drawPath(p, color, style = line)
             }
             1 -> {
-                for (x in 0..1) for (y in 0..1)
-                    drawRoundRect(color, Offset(w * (.1f + .46f * x), h * (.1f + .46f * y)),
-                        androidx.compose.ui.geometry.Size(w * .33f, h * .33f),
-                        androidx.compose.ui.geometry.CornerRadius(w * .1f), style = line)
-            }
-            2 -> {
                 val p = Path().apply { moveTo(w * .18f, h * .14f); lineTo(w * .83f, h * .14f); lineTo(w * .83f, h * .72f); lineTo(w * .4f, h * .72f); lineTo(w * .2f, h * .9f); lineTo(w * .2f, h * .72f); lineTo(w * .12f, h * .72f); lineTo(w * .12f, h * .2f); close() }
                 drawPath(p, color, style = line)
                 for (n in 0..2) drawCircle(color, w * .035f, Offset(w * (.3f + n * .17f), h * .43f))

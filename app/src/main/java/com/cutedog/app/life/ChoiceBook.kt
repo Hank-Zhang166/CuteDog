@@ -52,7 +52,7 @@ internal data class ChoiceBook(
     fun removeCurrent() = ChoiceBook(groups.filterNot { it == current })
     fun update(group: ChoiceGroup) = ChoiceBook(groups.map { if (it == current) group else it }, group.name)
 
-    /** Apply only rows explicitly selected in the sample picker. Keep personal order, progress and history. */
+    /** Add only explicitly chosen rows. Keep personal order, progress and history. */
     fun include(name: String, picked: List<String>): ChoiceBook {
         val old = groups.find { it.name == name }
         val added = picked.distinct() - old?.items.orEmpty().toSet()
@@ -67,12 +67,17 @@ internal data class ChoiceBook(
         if (available.isEmpty()) null else ChoiceGroup(sample.name, available)
     }
 
-    fun find(query: String): List<ChoiceHit> = buildList {
+    fun find(query: String, inactive: List<ChoiceGroup> = emptyList()): List<ChoiceHit> = buildList {
         val term = query.trim()
         groups.forEach { group ->
             if (group.name.contains(term, ignoreCase = true)) add(ChoiceHit(group.name))
             if (term.isNotEmpty()) group.items.forEach { item ->
                 if (item.contains(term, ignoreCase = true)) add(ChoiceHit(group.name, item))
+            }
+        }
+        if (term.isNotEmpty()) inactive.forEach { group ->
+            group.items.forEach { item ->
+                if (item.contains(term, ignoreCase = true)) add(ChoiceHit(group.name, item, inactive = true))
             }
         }
     }
@@ -105,9 +110,9 @@ internal data class ChoiceBook(
     }
 }
 
-internal data class ChoiceHit(val group: String, val item: String? = null)
+internal data class ChoiceHit(val group: String, val item: String? = null, val inactive: Boolean = false)
 
-/** First launch only. Saved books receive new ideas from the explicit picker, never via migration. */
+/** Catalogue only. A saved menu contains exactly the dishes eligible for a draw. */
 internal val mealIdeas = listOf(
     ChoiceGroup("早餐", listOf(
         "豆浆油条", "鲜肉小馄饨", "鸡蛋三明治", "小笼包", "葱油拌面", "紫米饭团",
@@ -116,7 +121,8 @@ internal val mealIdeas = listOf(
         "煎饼果子", "武汉热干面", "河南胡辣汤", "老北京面茶", "鲜肉生煎", "糯米糍粑",
         "全麦牛油果吐司", "金枪鱼贝果", "燕麦酸奶杯", "法式厚吐司", "火腿芝士可颂", "香蕉松饼",
         "蓝莓隔夜燕麦", "培根炒蛋", "花生酱香蕉吐司", "蘑菇蛋卷", "烤红薯配牛奶", "坚果水果碗",
-        "肉松手抓饼", "鸡蛋灌饼", "茶叶蛋配玉米", "咸豆浆配烧饼", "雪菜肉丝面", "萝卜丝饼"
+        "肉松手抓饼", "鸡蛋灌饼", "茶叶蛋配玉米", "咸豆浆配烧饼", "雪菜肉丝面", "萝卜丝饼",
+        "虾仁滑蛋可颂", "红糖发糕", "鲜肉粽", "豆沙包配牛奶", "鸡蛋抱饺", "红薯燕麦粥"
     )),
     ChoiceGroup("正餐", listOf(
         "番茄牛腩饭", "菌菇鸡汤面", "麻辣香锅", "寿司", "水饺", "照烧鸡腿饭",
@@ -128,7 +134,8 @@ internal val mealIdeas = listOf(
         "菌汤火锅", "潮汕牛肉锅", "番茄冒菜", "豆花烤鱼", "酸汤肥牛", "大盘鸡拌面",
         "香煎豆腐蔬菜饭", "杂蔬藜麦沙拉", "牛油果鲜虾卷", "荞麦冷面", "黑椒鸡胸意面", "素三鲜蒸饺",
         "越南河粉", "泰式打抛饭", "菠萝海鲜炒饭", "日式豚骨拉面", "韩式石锅拌饭", "泡菜豆腐锅",
-        "番茄肉酱意面", "薄底玛格丽特披萨", "芝士牛肉汉堡", "奶油蘑菇烩饭", "墨西哥鸡肉卷", "香草烤鸡"
+        "番茄肉酱意面", "薄底玛格丽特披萨", "芝士牛肉汉堡", "奶油蘑菇烩饭", "墨西哥鸡肉卷", "香草烤鸡",
+        "宜宾燃面", "盐焗鸡饭", "椰子鸡火锅", "冬阴功海鲜面", "青酱鲜虾意面", "菌菇豆腐煲"
     )),
     ChoiceGroup("夜宵", listOf(
         "烤串", "皮蛋瘦肉粥", "小龙虾", "关东煮", "砂锅海鲜粥", "香菇青菜粥",
@@ -137,9 +144,20 @@ internal val mealIdeas = listOf(
         "煎饺", "鸡蛋炒河粉", "锅巴土豆", "脆皮炸鸡", "烤冷面", "章鱼小丸子",
         "蒜蓉扇贝", "麻辣拌", "钵钵鸡", "花甲粉", "藤椒鸡丝凉面", "凉拌黄瓜",
         "椰奶清补凉", "红豆小圆子", "冰粉", "桂花糖藕", "芒果双皮奶", "黑芝麻糊",
-        "银耳雪梨羹", "姜撞奶", "酸奶水果捞", "鲜奶炖蛋", "烤栗子", "酒酿蛋花汤"
+        "银耳雪梨羹", "姜撞奶", "酸奶水果捞", "鲜奶炖蛋", "烤栗子", "酒酿蛋花汤",
+        "藤椒鸡爪", "蒜香烤生蚝", "香煎年糕", "芋圆烧仙草", "杨枝甘露", "酒酿小汤圆"
     ))
 )
+
+/** Earlier releases could save a deliberately selected full catalogue. Never trim or repopulate it. */
+internal fun loadMenu(saved: String?, timeSlot: String): ChoiceBook {
+    if (saved == null) return ChoiceBook(mealIdeas.map { ChoiceGroup(it.name, it.items.take(6)) }, timeSlot)
+    val book = ChoiceBook.decode(saved)
+    // Even an empty meal needs a tab for enabling suggestions.
+    val missing = mealIdeas.filter { sample -> book.groups.none { it.name == sample.name } }
+    if (missing.isEmpty()) return book
+    return ChoiceBook(book.groups + missing.map { ChoiceGroup(it.name) }, book.selected ?: timeSlot)
+}
 
 internal val packingIdeas = ChoiceBook(listOf(
     ChoiceGroup("上班", listOf("手机", "钥匙", "工牌", "耳机", "水杯", "电脑", "电源适配器", "纸巾", "雨伞")),

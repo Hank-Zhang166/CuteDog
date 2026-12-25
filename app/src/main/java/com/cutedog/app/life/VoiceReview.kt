@@ -69,9 +69,9 @@ internal data class VoiceReview(val action: VoiceAction, val id: String = UUID.r
             withContext(Dispatchers.Main.immediate) {
                 status(when {
                     !recorded -> "本次指令未能写入聊天记录。"
-                    else -> "正在打开日常。若未自动弹出，可到「陪伴」点「查看指令」。"
+                    else -> "正在打开对应工具。若未自动弹出，可到「陪伴」点「查看指令」。"
                 })
-                if (!open(context, action)) status(if (recorded) "请到「陪伴」点「查看指令」。" else "未能打开日常，请重试。")
+                if (!open(context, action)) status(if (recorded) "请到「陪伴」点「查看指令」。" else "未能打开对应工具，请重试。")
             }
             return true
         }

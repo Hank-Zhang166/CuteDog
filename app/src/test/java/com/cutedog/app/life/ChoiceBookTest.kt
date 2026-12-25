@@ -61,14 +61,55 @@ class ChoiceBookTest {
 
     @Test fun curatedChoicesAreDistinctAndFitTheEditors() {
         val meals = mealIdeas.flatMap { it.items }
-        assertEquals(144, meals.distinct().size)
-        assertEquals(listOf(42, 60, 42), mealIdeas.map { it.items.size })
+        assertEquals(162, meals.distinct().size)
+        assertEquals(listOf(48, 66, 48), mealIdeas.map { it.items.size })
         assertEquals(12, packingIdeas.groups.size)
         listOf(ChoiceBook(mealIdeas), packingIdeas).forEach { book ->
             assertTrue(book.suggestions(book).isEmpty())
             assertEquals(book, ChoiceBook.decode(book.encode()))
             assertTrue(book.groups.all { it.name.length <= 12 && it.items.all { value -> value.length <= 36 } })
         }
+    }
+
+    @Test fun onlyEnabledDishesCanBeDrawnAndSearchCanReachBothSections() {
+        val book = loadMenu(null, "早餐")
+        val catalogue = ChoiceBook(mealIdeas)
+        val inactive = book.suggestions(catalogue)
+        assertEquals(listOf(6, 6, 6), book.groups.map { it.items.size })
+        assertEquals(144, inactive.sumOf { it.items.size })
+        val start = book.current!!
+        val name = "香菇烧卖"
+        assertEquals(listOf(ChoiceHit("早餐", name, inactive = true)), book.find(" 烧卖 ", inactive))
+        assertTrue(ChoiceHit("正餐", "宜宾燃面", inactive = true) in book.find("燃面", inactive))
+        assertEquals(book.find(""), book.find("", inactive))
+        val drawn = book.update(start.items.fold(start) { choices, _ -> choices.draw() })
+        assertEquals(start.items.toSet(), drawn.current!!.draws.toSet())
+        val enabled = loadMenu(drawn.include("早餐", listOf(name)).encode(), "夜宵")
+        assertEquals(drawn.current!!.draws, enabled.current!!.draws)
+        assertEquals(listOf(ChoiceHit("早餐", name)), enabled.find("烧卖", enabled.suggestions(catalogue)))
+        assertEquals(name, enabled.current!!.draw().draws.last())
+        val disabled = enabled.update(enabled.current!!.draw().edit(name, null))
+        assertEquals(drawn, disabled)
+        assertEquals(enabled, disabled.include("早餐", listOf(name)))
+    }
+
+    @Test fun savedMealsRetainAllSelectionsHistoryAndCustomRowsAcrossCatalogueUpdates() {
+        val previous = ChoiceBook(mealIdeas.map { it.copy(items = it.items.dropLast(6)) }, "正餐")
+        val edited = previous.update(previous.current!!.edit(null, "楼下的便当").draw())
+        val restored = loadMenu(edited.encode(), "夜宵")
+        assertEquals(edited, restored)
+        assertEquals(previous, loadMenu(previous.encode(), "夜宵"))
+        assertEquals(listOf(6, 6, 6), restored.suggestions(ChoiceBook(mealIdeas)).map { it.items.size })
+    }
+
+    @Test fun emptyMealsStayEmptyUntilAnExplicitActivation() {
+        val empty = loadMenu(ChoiceBook(listOf(ChoiceGroup("正餐"))).encode(), "夜宵")
+        assertEquals("正餐", empty.selected)
+        assertTrue(empty.groups.all { it.items.isEmpty() })
+        assertEquals(mealIdeas, empty.suggestions(ChoiceBook(mealIdeas)))
+        assertEquals("宜宾燃面", empty.include("正餐", listOf("宜宾燃面")).current!!.draw().draws.single())
+        val none = loadMenu(ChoiceBook(emptyList()).encode(), "夜宵")
+        assertEquals(ChoiceGroup("夜宵"), none.current)
     }
 
     @Test fun samplesAreOptInAndNeverReplacePreviousEditsMarksOrMealHistory() {

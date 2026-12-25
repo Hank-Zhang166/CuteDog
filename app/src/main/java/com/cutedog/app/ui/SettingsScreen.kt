@@ -135,9 +135,9 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
     var sound by remember { mutableStateOf(prefs.soundEnabled) }
     var volume by remember { mutableFloatStateOf(prefs.soundVolume) }
     var dailyEnabled by remember { mutableStateOf(daily.enabled) }
-    var hour by remember { mutableStateOf(daily.hour.toString()) }
-    var quietStart by remember { mutableStateOf(daily.quietStart.toString()) }
-    var quietEnd by remember { mutableStateOf(daily.quietEnd.toString()) }
+    var hour by rememberSaveable { mutableIntStateOf(daily.hour) }
+    var quietStart by rememberSaveable { mutableIntStateOf(daily.quietStart) }
+    var quietEnd by rememberSaveable { mutableIntStateOf(daily.quietEnd) }
     var historyVisible by remember { mutableStateOf(false) }
     var aiSettings by remember { mutableStateOf(false) }
     var microphoneSetup by remember { mutableStateOf(false) }
@@ -286,16 +286,18 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
         SoftCard(section(SettingPart.DAILY)) {
             Text("每日问候", style = MaterialTheme.typography.titleLarge)
             SettingSwitch("开启问候", "每天最多一次，勿扰时段内不打扰。", dailyEnabled, modifier = Modifier.testTag("daily_enabled")) { dailyEnabled = it; daily.enabled = it; scope.launch { withContext(Dispatchers.IO) { DailyScheduler(context).schedule() } } }
-            CreamField(hour, { hour = it.filter(Char::isDigit).take(2) }, label = { Text("问候时间（0–23 点）") }, modifier = Modifier.fillMaxWidth().testTag("daily_hour"), singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), shape = RoundedCornerShape(16.dp))
+            HourField("问候时间", hour, Modifier.fillMaxWidth().testTag("daily_hour")) { hour = it }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                CreamField(quietStart, { quietStart = it.filter(Char::isDigit).take(2) }, label = { Text("勿扰开始（点）") }, modifier = Modifier.weight(1f).testTag("daily_quiet_start"), singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), shape = RoundedCornerShape(16.dp))
-                CreamField(quietEnd, { quietEnd = it.filter(Char::isDigit).take(2) }, label = { Text("勿扰结束（点）") }, modifier = Modifier.weight(1f).testTag("daily_quiet_end"), singleLine = true, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), shape = RoundedCornerShape(16.dp))
+                HourField("勿扰开始", quietStart, Modifier.weight(1f).testTag("daily_quiet_start")) { quietStart = it }
+                HourField("勿扰结束", quietEnd, Modifier.weight(1f).testTag("daily_quiet_end")) { quietEnd = it }
             }
-            Text("开始与结束相同表示不设勿扰时段。每日问候使用非精确调度，可能随系统节电而延后。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("按整点设置。开始与结束相同表示不设勿扰时段。每日问候可能随系统节电而延后。", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             TextButton(modifier = Modifier.testTag("daily_save_time"), onClick = {
-                val h = hour.toIntOrNull(); val start = quietStart.toIntOrNull(); val end = quietEnd.toIntOrNull()
-                if (h == null || start == null || end == null || h !in 0..23 || start !in 0..23 || end !in 0..23) context.message("时间请填写 0 到 23 的整数。")
-                else { daily.hour = h; daily.quietStart = start; daily.quietEnd = end; scope.launch { withContext(Dispatchers.IO) { DailyScheduler(context).schedule() } }; context.message("问候时间已保存。") }
+                daily.hour = hour
+                daily.quietStart = quietStart
+                daily.quietEnd = quietEnd
+                scope.launch { withContext(Dispatchers.IO) { DailyScheduler(context).schedule() } }
+                context.message("问候时间已保存。")
             }) { Text("保存问候时间") }
             CreamButton(onClick = { historyVisible = true }, modifier = Modifier.fillMaxWidth().testTag("daily_history")) { Text("翻看历史与珍藏") }
         }
@@ -320,7 +322,7 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
     if (helpVisible) SettingsHelp("和小狗相处的小方法", "知道啦", { helpVisible = false },
         "轻点和移动" to "轻点头、腿或尾巴，看看小狗的回应。长按后拖动就能移动。按多久才开始拖动，可以在「手势与默认位置」里调整。",
         "双击打开菜单" to "喂食、玩球或按住麦克风说话。点菜单外就能收起。点小狗旁的提醒勾选框，可以完成待办。",
-        "说出日常指令" to "在日常、陪伴或桌宠菜单按住麦克风，松手发送。豆包听写本次语音，应用打开对应页面。修改记录前请核对并保存。")
+        "说出日常指令" to "在首页、陪伴或桌宠菜单按住麦克风，松手发送。豆包听写本次语音，应用打开对应页面。修改记录前请核对并保存。")
     if (policyVisible) SettingsHelp("你的数据，由你决定", "知道了", { policyVisible = false },
         "本机记录" to "无需登录。六项日常工具可离线使用。应用不会读取通讯录、位置、其他应用的内容或屏幕。备忘录备份不含其他五项记录。",
         "语音与指令" to "按住说话时，录音实时发送给豆包听写。修改日常记录前会打开草稿供你确认。指令保存在本机聊天记录里，后续对话不会再发送这些指令。",

@@ -40,7 +40,7 @@ import java.util.Locale
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun HomeScreen(
-    reminders: List<Reminder>, quote: DailyQuote?, onAdd: () -> Unit, onTasks: () -> Unit,
+    reminders: List<Reminder>, quote: DailyQuote?, onAdd: () -> Unit, onTool: (LifeSection) -> Unit,
     onChat: () -> Unit, onPetSettings: () -> Unit, onEdit: (Reminder) -> Unit, onComplete: (Reminder) -> Unit, onFavorite: () -> Unit
 ) {
     val context = LocalContext.current
@@ -54,21 +54,35 @@ internal fun HomeScreen(
         preferences.registerOnSharedPreferenceChangeListener(listener)
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
+    var voiceStatus by remember { mutableStateOf("") }
     val today = LocalDate.now()
     val colors = MaterialTheme.colorScheme
     val todayTasks = reminders.filter { !it.completed && Instant.ofEpochMilli(it.dueAt).atZone(ZoneId.systemDefault()).toLocalDate() == today }.sortedBy { it.dueAt }
     Column(Modifier.fillMaxSize().testTag("home_screen").verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column(Modifier.weight(1f)) {
-                Text(today.format(DateTimeFormatter.ofPattern("M月d日 · EEEE", Locale.CHINESE)), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(6.dp))
-                Text(when (java.time.LocalTime.now().hour) { in 5..10 -> "早安，慢慢来"; in 11..17 -> "今天，也有我陪你"; else -> "辛苦了，歇一会儿" }, style = MaterialTheme.typography.headlineMedium)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                IconButton(onClick = onPetSettings, modifier = Modifier.testTag("home_pet_settings").creamCard(24.dp)) {
+                    Icon(painterResource(R.drawable.ic_notification), "桌宠设置与悬浮窗权限",
+                        tint = colors.primary, modifier = Modifier.size(25.dp))
+                }
+                Column {
+                    Text(when (java.time.LocalTime.now().hour) {
+                        in 5..10 -> "早上好"
+                        in 11..13 -> "中午好"
+                        in 14..17 -> "下午好"
+                        else -> "晚上好"
+                    }, style = MaterialTheme.typography.titleLarge)
+                    Text(today.format(DateTimeFormatter.ofPattern("M月d日 · EEEE", Locale.CHINESE)),
+                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
             }
-            IconButton(onClick = onPetSettings, modifier = Modifier.testTag("home_pet_settings").creamCard(24.dp)) {
-                Icon(painterResource(R.drawable.ic_notification), "桌宠设置与悬浮窗权限",
-                    tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(25.dp))
-            }
+            HomeVoiceControls { voiceStatus = it }
         }
+        if (voiceStatus.isNotBlank()) Text(voiceStatus, color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
+        HomeTools(reminders.count { !it.completed }, onTool)
         if (!petLauncher.allowed) {
             FilledTonalButton(onClick = petLauncher.start,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home_grant_overlay"),
@@ -96,7 +110,7 @@ internal fun HomeScreen(
                 shape = RoundedCornerShape(18.dp)) { Text("聊一会儿") }
         }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            SectionTitle("今日小事 · ${todayTasks.size}", "全部事项", onTasks)
+            SectionTitle("今日小事 · ${todayTasks.size}", "全部事项") { onTool(LifeSection.MEMO) }
             if (todayTasks.isEmpty()) {
                 Row(Modifier.fillMaxWidth().creamCard(21.dp).clickable(onClickLabel = "新建备忘录", onClick = onAdd)
                     .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,

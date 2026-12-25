@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -40,7 +41,13 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
     val prefs = remember(context) { context.getSharedPreferences("daily_choices", Context.MODE_PRIVATE) }
     var stored by remember(storageKey) {
         val saved = prefs.getString(storageKey, null)
-        mutableStateOf(if (saved == null) examples else runCatching { ChoiceBook.decode(saved) }.getOrNull())
+        mutableStateOf(runCatching {
+            when {
+                food -> loadMenu(saved, requireNotNull(examples.selected))
+                saved != null -> ChoiceBook.decode(saved)
+                else -> examples
+            }
+        }.getOrNull())
     }
     val original = stored
     if (original == null) {
@@ -85,14 +92,14 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
             reviewing = false
         }
     }
-    if (showSuggestions && suggestions.isNotEmpty()) {
-        SuggestionPicker(food, suggestions, book, onClose = { showSuggestions = false }) {
+    if (!food && showSuggestions && suggestions.isNotEmpty()) {
+        PackingTemplatePicker(suggestions, book, onClose = { showSuggestions = false }) {
             save(it)
             showSuggestions = false
         }
     }
     if (finding) {
-        ChoiceFinder(food, book, onClose = { finding = false }) { hit ->
+        ChoiceFinder(food, book, if (food) suggestions else emptyList(), onClose = { finding = false }) { hit ->
             jump = hit.item.orEmpty()
             if (hit.group != book.selected) save(book.copy(selected = hit.group))
             finding = false
@@ -129,6 +136,9 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
             if (suggestions.isNotEmpty()) TextButton(onClick = { showSuggestions = true }) { Text("选择模板") }
         } else key(group.name) {
             val rows = rememberLazyListState()
+            val quiet = LocalQuietMotion.current
+            val presets = if (food) examples.groups.firstOrNull { it.name == group.name }?.items.orEmpty() else emptyList()
+            val inactive = if (food) suggestions.firstOrNull { it.name == group.name }?.items.orEmpty() else emptyList()
             var onlyPending by rememberSaveable { mutableStateOf(false) }
             val visible = if (onlyPending) group.items.filterNot { it in group.packed } else group.items
             var highlighted by remember { mutableStateOf<String?>(null) }
@@ -138,8 +148,15 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
                     onlyPending = false
                     return@LaunchedEffect
                 }
-                val position = group.items.indexOf(item)
-                rows.scrollToItem(if (position < 0) 0 else position + 2)
+                val enabledIndex = group.items.indexOf(item)
+                val inactiveIndex = inactive.indexOf(item)
+                // The panel and menu title precede the rows. Inactive dishes have one extra heading.
+                rows.scrollToItem(when {
+                    enabledIndex >= 0 -> 2 + enabledIndex
+                    inactiveIndex == 0 -> 2 + group.items.size
+                    inactiveIndex > 0 -> 3 + group.items.size + inactiveIndex
+                    else -> 0
+                })
                 highlighted = item
                 jump = null
             }
@@ -149,7 +166,8 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
                     highlighted = null
                 }
             }
-            LazyColumn(Modifier.fillMaxSize(), state = rows, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize().then(if (food) Modifier.testTag("meal_list") else Modifier),
+                state = rows, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                 item {
                     if (food) FoodPanel(group) { save(book.update(group.draw())) }
                     else PackPanel(group, onlyPending, { onlyPending = !onlyPending },
@@ -159,8 +177,11 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (food) "我的菜单" else "要带的东西",
                             style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        if (suggestions.isNotEmpty()) TextButton(onClick = { showSuggestions = true }) {
-                            Text(if (food) "补充菜品" else "选模板")
+                        if (inactive.isNotEmpty()) TextButton(onClick = { jump = inactive.first() }) {
+                            Text("未启用 ${inactive.size} ↓")
+                        }
+                        if (!food && suggestions.isNotEmpty()) TextButton(onClick = { showSuggestions = true }) {
+                            Text("选模板")
                         }
                         TextButton(onClick = { change = Change.NEW_ITEM }) {
                             MemoGlyph(MemoIcon.ADD, 18.dp)
@@ -168,10 +189,10 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
                             Text(if (food) "加美食" else "加物品")
                         }
                     }
-                }
-                if (group.items.isEmpty()) item {
-                    EmptyNote(if (food) "这顿想吃什么？" else "清单还是空的",
-                        if (food) "加上爱吃的菜和常去的店，让糯米帮你挑。" else "点「加物品」，把容易忘记的东西记下来。")
+                    if (group.items.isEmpty()) {
+                        EmptyNote(if (food) "这顿想吃什么？" else "清单还是空的",
+                            if (food) "从下方启用喜欢的菜，也可以自己加美食。" else "点「加物品」，把容易忘记的东西记下来。")
+                    }
                 }
                 if (onlyPending && group.items.isNotEmpty() && visible.isEmpty()) item {
                     TextButton(onClick = { onlyPending = false }) { Text("都带齐了，查看全部") }
@@ -186,15 +207,34 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
                             else -> c.surface
                         }, tween(220), label = "物品状态"
                     )
-                    Column(Modifier.animateItem().background(
+                    Column((if (quiet) Modifier else Modifier.animateItem()).background(
                         Brush.horizontalGradient(listOf(tint, c.surfaceContainerLow)), RoundedCornerShape(top, top, end, end)
                     )) {
                         ChoiceRow(name, food, name in group.packed, name == group.draws.lastOrNull(),
                             onToggle = { save(book.update(group.toggle(name))) },
-                            onEdit = { edited = name; change = Change.EDIT_ITEM })
+                            onEdit = { edited = name; change = Change.EDIT_ITEM },
+                            onDisable = if (name in presets) ({
+                                save(book.update(group.edit(name, null)))
+                            }) else null)
                         if (index != visible.lastIndex) HorizontalDivider(
                             Modifier.padding(horizontal = 16.dp), color = c.outlineVariant.copy(alpha = .58f)
                         )
+                    }
+                }
+                if (inactive.isNotEmpty()) {
+                    item(key = "inactive") {
+                        Row(Modifier.fillMaxWidth().testTag("meal_inactive").padding(top = 20.dp, bottom = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("未启用 · ${inactive.size}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            Text("启用后参与抽选", color = c.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                    itemsIndexed(inactive, key = { _, name -> "row:$name" }) { index, name ->
+                        InactiveDish(name, index == 0, index == inactive.lastIndex, name == highlighted,
+                            modifier = if (quiet) Modifier else Modifier.animateItem()) {
+                            save(book.include(group.name, listOf(name)))
+                            highlighted = name
+                        }
                     }
                 }
             }
@@ -225,11 +265,12 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
 }
 
 @Composable
-private fun ChoiceFinder(food: Boolean, book: ChoiceBook, onClose: () -> Unit, onPick: (ChoiceHit) -> Unit) {
+private fun ChoiceFinder(food: Boolean, book: ChoiceBook, inactive: List<ChoiceGroup>,
+    onClose: () -> Unit, onPick: (ChoiceHit) -> Unit) {
     val c = MaterialTheme.colorScheme
     val focus = remember { FocusRequester() }
     var query by rememberSaveable { mutableStateOf("") }
-    val hits = remember(query, book) { book.find(query) }
+    val hits = remember(query, book, inactive) { book.find(query, inactive) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(if (food) "查找美食" else "查找清单和物品") },
@@ -258,7 +299,8 @@ private fun ChoiceFinder(food: Boolean, book: ChoiceBook, onClose: () -> Unit, o
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(hit.item ?: hit.group, modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                if (hit.item != null) Text(hit.group, color = c.secondary, style = MaterialTheme.typography.labelSmall)
+                                if (hit.item != null) Text(if (hit.inactive) "${hit.group} · 未启用" else hit.group,
+                                    color = c.secondary, style = MaterialTheme.typography.labelSmall)
                                 MemoGlyph(MemoIcon.NEXT, 16.dp, c.onSurfaceVariant)
                             }
                         }
@@ -271,8 +313,8 @@ private fun ChoiceFinder(food: Boolean, book: ChoiceBook, onClose: () -> Unit, o
 }
 
 @Composable
-private fun SuggestionPicker(
-    food: Boolean, options: List<ChoiceGroup>, book: ChoiceBook,
+private fun PackingTemplatePicker(
+    options: List<ChoiceGroup>, book: ChoiceBook,
     onClose: () -> Unit, onConfirm: (ChoiceBook) -> Unit,
 ) {
     val initial = options.indexOfFirst { it.name == book.selected }.coerceAtLeast(0)
@@ -284,7 +326,7 @@ private fun SuggestionPicker(
     val all = options.flatMap { group -> group.items.map { id(group, it) } }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text(if (food) "给菜单添点新口味" else "从模板挑选物品") },
+        title = { Text("从模板挑选物品") },
         text = {
             Column {
                 Text("仅显示缺少的项目。按组补充，保留你的原有内容。", style = MaterialTheme.typography.bodyMedium)
@@ -391,7 +433,7 @@ private fun ChoiceVoiceReview(
 @Composable
 private fun ChoiceRow(
     name: String, food: Boolean, packed: Boolean, picked: Boolean,
-    onToggle: () -> Unit, onEdit: () -> Unit,
+    onToggle: () -> Unit, onEdit: () -> Unit, onDisable: (() -> Unit)?,
 ) {
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -405,6 +447,10 @@ private fun ChoiceRow(
             Text(name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
                 color = if (packed) c.onSurfaceVariant else if (picked) c.tertiary else c.onSurface,
                 textDecoration = if (packed) TextDecoration.LineThrough else TextDecoration.None)
+        }
+        if (onDisable != null) TextButton(onClick = onDisable, modifier = Modifier
+            .testTag("meal_disable_$name").semantics { contentDescription = "停用$name" }) {
+            Text("停用", color = c.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
         }
         IconButton(onClick = onEdit, modifier = Modifier.semantics { contentDescription = "编辑$name" }) {
             Canvas(Modifier.size(20.dp)) {

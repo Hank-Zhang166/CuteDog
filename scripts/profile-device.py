@@ -496,6 +496,8 @@ class Device:
         self.wait(unlocked, 15, "Interactive and keyguard-dismissed states were not both observed")
 
     def show_page(self, label, page, capture=True):
+        if page == "reminders" and not self.find(self.tree(), MEMO_TAB):
+            self.tap("首页")
         if page == "reminders" and self.find(self.tree(), "日常"):
             self.tap("日常")
             label = "备忘录"

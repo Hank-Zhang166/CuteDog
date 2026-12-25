@@ -24,38 +24,34 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
 import com.cutedog.app.R
 import com.cutedog.app.life.*
-import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 
-internal enum class LifeSection(val key: String, val title: String, val hint: String, val tint: Color) {
-    MEMO("memo", "备忘录", "随手记一件事", Color(0xFFF1CE98)),
-    CYCLE("cycle", "经期记录", "记录日期和感受", Color(0xFFF6BDB9)),
-    ANNIVERSARY("anniversary", "纪念日", "给特别的日子留封信", Color(0xFFF3BB95)),
-    ITEMS("items", "东西放哪了", "拍张照，记住位置", Color(0xFFD5BEA3)),
-    CHECKLIST("checklist", "出门清单", "打包前勾一勾", Color(0xFFC0CFAC)),
-    FOOD("food", "今天吃什么", "让糯米抽一个", Color(0xFFF6D587))
+internal enum class LifeSection(val key: String, val title: String, val tint: Color) {
+    MEMO("memo", "备忘录", Color(0xFFF1CE98)),
+    CYCLE("cycle", "经期记录", Color(0xFFF6BDB9)),
+    ANNIVERSARY("anniversary", "纪念日", Color(0xFFF3BB95)),
+    ITEMS("items", "东西放哪了", Color(0xFFD5BEA3)),
+    CHECKLIST("checklist", "出门清单", Color(0xFFC0CFAC)),
+    FOOD("food", "今天吃什么", Color(0xFFF6D587))
 }
 
 @Composable
 internal fun LifeBackButton(back: () -> Unit) {
     IconButton(onClick = back, modifier = Modifier.testTag("life_back")
-        .semantics { contentDescription = "返回日常" }) {
+        .semantics { contentDescription = "返回首页" }) {
         Box(Modifier.rotate(180f)) { MemoGlyph(MemoIcon.NEXT, 24.dp, MaterialTheme.colorScheme.primary) }
     }
 }
 
 @Composable
 internal fun LifeScreen(
-    section: LifeSection?, pending: Int, open: (LifeSection?) -> Unit,
+    section: LifeSection, back: () -> Unit,
     review: VoiceReview? = null,
     memo: @Composable (() -> Unit) -> Unit
 ) {
-    val back: () -> Unit = { open(null) }
-    BackHandler(enabled = section != null, onBack = back)
-    if (section == null) {
-        LifeHub(pending, open)
-    } else if (section == LifeSection.MEMO) {
+    BackHandler(onBack = back)
+    if (section == LifeSection.MEMO) {
         memo(back)
     } else {
         Column(Modifier.fillMaxSize()) {
@@ -83,37 +79,30 @@ internal fun LifeScreen(
 }
 
 @Composable
-private fun LifeHub(pending: Int, open: (LifeSection) -> Unit) {
-    val colors = MaterialTheme.colorScheme
+internal fun HomeVoiceControls(onStatus: (String) -> Unit) {
     var help by rememberSaveable { mutableStateOf(false) }
     var setup by rememberSaveable { mutableStateOf(false) }
-    var status by remember { mutableStateOf("") }
     if (help) VoiceExamples { help = false }
     if (setup) DoubaoSettingsDialog { setup = false }
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("life_hub")) {
-        val columns = if (maxWidth >= 580.dp) 3 else 2
-        val rows = LifeSection.entries.size / columns
-        val icon = ((maxHeight - 108.dp) / rows - 88.dp).coerceIn(72.dp, 135.dp)
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("日常", style = MaterialTheme.typography.headlineLarge)
-                    Text(LocalDate.now().format(DateTimeFormatter.ofPattern("M 月 d 日  EEEE", Locale.CHINESE)),
-                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                }
-                Row(Modifier.creamCard(28.dp).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { help = true }, modifier = Modifier.testTag("voice_examples")) {
-                        Text("语音指令")
-                    }
-                    VoiceInputButton(true, onStart = { status = "" }, onText = { status = it },
-                        onStatus = { status = it }, onSetup = { setup = true })
-                }
-            }
-            if (status.isNotBlank()) Text(status, color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium)
+    Row(Modifier.creamCard(28.dp).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { help = true }, modifier = Modifier.testTag("voice_examples"),
+            contentPadding = PaddingValues(horizontal = 9.dp)) { Text("语音指令") }
+        VoiceInputButton(true, onStart = { onStatus("") }, onText = onStatus,
+            onStatus = onStatus, onSetup = { setup = true })
+    }
+}
+
+@Composable
+internal fun HomeTools(pending: Int, open: (LifeSection) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("home_tools")) {
+        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = if (maxWidth >= 300.dp * fontScale) 3 else 2
+        val gap = 10.dp
+        val cell = (maxWidth - gap * (columns - 1)) / columns
+        val icon = (cell * .69f).coerceIn(56.dp, 96.dp)
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             for (row in LifeSection.entries.chunked(columns)) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(13.dp)) {
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (entry in row) {
                         LifeTile(entry, icon, pending, Modifier.weight(1f).fillMaxHeight()) { open(entry) }
                     }
@@ -133,7 +122,7 @@ private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, modifier: Modif
         spring(dampingRatio = .65f, stiffness = 720f), label = "轻按日常")
     Column(modifier.arrive(entry, entry.ordinal * 26)
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .creamCard(26.dp).testTag("life_" + entry.key)
+        .creamCard(22.dp).testTag("life_" + entry.key)
         .clickable(interactionSource = source, indication = LocalIndication.current, onClick = open)
         .drawWithCache {
             val ink = entry.tint.copy(alpha = if (dark) .23f else .68f)
@@ -148,17 +137,19 @@ private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, modifier: Modif
                 drawCircle(rim, radius, center)
                 drawCircle(rim, radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
             }
-        }.padding(horizontal = 15.dp, vertical = 12.dp)) {
+        }.padding(horizontal = 5.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             LifeObject(entry, side)
-            Box(Modifier.align(Alignment.TopEnd).size(23.dp)
-                .background(c.surface.copy(alpha = .74f), CircleShape), contentAlignment = Alignment.Center) {
-                MemoGlyph(MemoIcon.NEXT, 14.dp, c.primary)
+            if (entry == LifeSection.MEMO && pending > 0) {
+                Box(Modifier.align(Alignment.TopEnd).padding(end = 3.dp)
+                    .background(c.primary, CircleShape).padding(horizontal = 6.dp, vertical = 2.dp)
+                    .semantics { contentDescription = "还有 $pending 件待办" }) {
+                    Text(if (pending > 99) "99+" else pending.toString(), style = MaterialTheme.typography.labelSmall, color = c.onPrimary)
+                }
             }
         }
-        Text(entry.title, style = MaterialTheme.typography.titleMedium)
-        Text(if (entry == LifeSection.MEMO && pending > 0) "还有 $pending 件待办" else entry.hint,
-            style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+        Text(entry.title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 3.dp))
     }
 }
 
@@ -166,7 +157,7 @@ private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, modifier: Modif
 internal fun VoiceExamples(close: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val examples = listOf(
-        LifeSection.MEMO to "明天九点提醒我，明晚五点开会",
+        LifeSection.MEMO to "明晚五点开会，明天九点提醒我",
         LifeSection.CYCLE to "记录今天经期开始，有点腰酸",
         LifeSection.ANNIVERSARY to "记一下妈妈的生日是六月八号",
         LifeSection.ITEMS to "记住护照放在衣柜第二层\n护照放哪了",
@@ -176,7 +167,7 @@ internal fun VoiceExamples(close: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text("试着这样说") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("在日常、陪伴或桌宠菜单按住麦克风，说完松手。需要改动记录时，先核对再保存。")
+                Text("在首页、陪伴或桌宠菜单按住麦克风，说完松手。需要改动记录时，先核对再保存。")
                 examples.forEach { (section, phrase) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LifeObject(section, 38.dp)

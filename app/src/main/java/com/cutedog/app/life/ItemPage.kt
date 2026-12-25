@@ -25,6 +25,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -87,10 +88,10 @@ internal fun ItemPage(voice: VoiceAction? = null) {
         }
         val shown = remember(all, query) { ItemSpot.search(all, query) }
         val quiet = LocalQuietMotion.current
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
             CreamField(value = query, onValueChange = { query = it.take(100) }, singleLine = true,
-                modifier = Modifier.weight(1f).onFocusChanged { searching = it.isFocused },
+                modifier = Modifier.fillMaxWidth().onFocusChanged { searching = it.isFocused },
                 placeholder = { Text("搜物品或位置", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { MemoGlyph(MemoIcon.FIND) },
                 trailingIcon = if (query.isEmpty()) null else {
@@ -102,11 +103,13 @@ internal fun ItemPage(voice: VoiceAction? = null) {
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() })
             )
             Button(onClick = { focus.clearFocus(); editId = "" },
-                modifier = Modifier.heightIn(min = 54.dp).coffeeButton(),
+                modifier = Modifier.testTag("item_add").widthIn(max = 420.dp).fillMaxWidth().heightIn(min = 60.dp).coffeeButton(20.dp),
+                shape = RoundedCornerShape(20.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = colors.onPrimary)) {
-                MemoGlyph(MemoIcon.ADD, 18.dp)
-                Text("记位置")
+                MemoGlyph(MemoIcon.ADD, 22.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("记位置", style = MaterialTheme.typography.titleMedium)
             }
         }
         LazyColumn(state = scroll, contentPadding = PaddingValues(top = 6.dp, bottom = 26.dp),

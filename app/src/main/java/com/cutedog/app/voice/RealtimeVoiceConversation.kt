@@ -1,7 +1,9 @@
 package com.cutedog.app.voice
 
+import android.Manifest
 import android.app.AlertDialog
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.SystemClock
 import android.util.Log
 import com.cutedog.app.chat.ChatPolicy
@@ -49,12 +51,20 @@ internal class RealtimeVoiceConversation(
             onConsentRequired()
             return false
         }
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            onStatus("请先允许麦克风权限，再按住说话。")
+            return false
+        }
 
         // AudioRecord produces at most 30 seconds. Allow temporary buffering while
         // TLS connects, so the first word is preserved even on a cold connection.
         val input = Channel<ByteArray>(Channel.UNLIMITED)
         val recorder = try {
             MicCapture.start(context, scope, onPcm = { input.trySend(it) })
+        } catch (_: SecurityException) {
+            input.cancel()
+            onStatus("麦克风权限不可用，请检查授权后重试。")
+            return false
         } catch (_: Exception) {
             input.cancel()
             onStatus("暂时打不开麦克风，请检查权限或其他正在录音的应用。")

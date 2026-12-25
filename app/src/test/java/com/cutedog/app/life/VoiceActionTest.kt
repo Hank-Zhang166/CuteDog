@@ -14,6 +14,8 @@ class VoiceActionTest {
         assertEquals(tomorrow.withHour(9).toInstant().toEpochMilli(), memo.dueAt)
         assertEquals(tomorrow.withHour(17).toInstant().toEpochMilli(), memo.eventAt)
         assertTrue(memo.title.endsWith("17:00 开会"))
+        assertEquals(memo, parse("糯米，我明天１７：００开会，明早９：００提醒我一下。"))
+        assertEquals(memo, parse("请帮我记一下，明天下午5点开会，早上9点提醒我。"))
         assertTrue(parse("明天九点提醒我把护照加入旅行清单") is MemoVoice)
     }
 

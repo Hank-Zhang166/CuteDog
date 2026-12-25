@@ -11,6 +11,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,7 +23,12 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.cutedog.app.ui.MemoGlyph
+import com.cutedog.app.ui.MemoIcon
 import com.cutedog.app.ui.coffeeButton
 import com.cutedog.app.ui.creamCard
 import java.time.LocalTime
@@ -36,6 +42,35 @@ internal fun FoodPage(voice: VoiceAction? = null) {
         else -> "夜宵"
     }
     ChoicePage(food = true, examples = ChoiceBook(mealIdeas, selected), voice = voice as? ChoiceVoice)
+}
+
+@Composable
+internal fun InactiveDish(
+    name: String, first: Boolean, last: Boolean, highlighted: Boolean,
+    modifier: Modifier, enable: () -> Unit,
+) {
+    val c = MaterialTheme.colorScheme
+    val dark = c.surface.luminance() < .35f
+    val ink = if (dark) Color(0xFFB9B6B2) else Color(0xFF686664)
+    val paper = if (dark) Color(0xFF343331) else Color(0xFFF0EFEC)
+    val top = if (first) 19.dp else 0.dp
+    val end = if (last) 19.dp else 0.dp
+    Column(modifier.background(if (highlighted) c.tertiaryContainer else paper, RoundedCornerShape(top, top, end, end))) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 16.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.size(7.dp).background(ink.copy(.32f), CircleShape))
+            Text(name, Modifier.weight(1f).padding(vertical = 9.dp), color = ink, style = MaterialTheme.typography.bodyLarge)
+            FilledTonalButton(onClick = enable, modifier = Modifier
+                .testTag("meal_enable_$name").semantics { contentDescription = "启用$name" },
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                colors = ButtonDefaults.filledTonalButtonColors(containerColor = c.primaryContainer, contentColor = c.onPrimaryContainer)) {
+                MemoGlyph(MemoIcon.ADD, 16.dp)
+                Spacer(Modifier.width(4.dp))
+                Text("启用")
+            }
+        }
+        if (!last) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = ink.copy(.1f))
+    }
 }
 
 @Composable
