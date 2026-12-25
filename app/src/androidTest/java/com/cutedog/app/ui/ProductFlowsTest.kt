@@ -273,6 +273,10 @@ class ProductFlowsTest {
         // The sheet can already be in the semantics tree while its dialog window is sliding up.
         // Wait for the on-screen target to stop moving before injecting a real tap.
         val button = compose.onNodeWithText("取消")
+        // A slow frame can make two consecutive samples coincide before the sheet
+        // finishes entering. Advance the Compose animation before measuring stability.
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
         var lastTop = Float.NaN
         var stationarySince = 0L
         compose.waitUntil(5000) {

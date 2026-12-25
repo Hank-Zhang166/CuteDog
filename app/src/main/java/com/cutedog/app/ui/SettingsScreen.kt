@@ -10,6 +10,8 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
@@ -158,6 +161,11 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
     val petLauncher = rememberPetLauncher(onNotificationPermission)
     val overlay = petLauncher.allowed
     val startOverlay = petLauncher.start
+    fun requestUsage() {
+        if (!DesktopVisibility.openSettings(context)) {
+            context.message("请在系统设置里搜索「使用情况访问」，为 CuteDog 开启权限。")
+        }
+    }
     val notifications = remember(permissionRevision) { context.getSystemService(NotificationManager::class.java).areNotificationsEnabled() }
     val precise = remember(permissionRevision) { Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms() }
     fun finishMicrophoneSetup() {
@@ -193,22 +201,47 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
         Row(section(SettingPart.PET), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("我的小狗", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.semantics { heading() })
-                Text(if (overlay) "已允许在其他应用上显示" else "开启悬浮窗，让小狗住到桌面上",
+                Text(when {
+                    petLauncher.needsUsage -> "还需要开启桌面识别"
+                    !overlay -> "还需要开启悬浮窗权限"
+                    petLauncher.aboveApps -> "可以陪你一起使用其他应用"
+                    else -> "召唤后，回到手机桌面就能互动"
+                },
                     style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
             }
             Box(Modifier.size(58.dp).background(Brush.linearGradient(listOf(colors.surfaceBright, colors.tertiaryContainer)),
                 RoundedCornerShape(22.dp)), contentAlignment = Alignment.Center) { PawMark(Modifier.size(44.dp)) }
         }
         SoftCard(Modifier.fillMaxWidth()) {
-            Text("桌宠陪伴", style = MaterialTheme.typography.titleLarge)
-            Text("点桌面上的 CuteDog 图标就能召唤小狗。双击小狗可以喂食、投球或聊天。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            Button(onClick = { startOverlay() }, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).coffeeButton(),
+            Text("显示层级", style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            LayerChoices(petLauncher.aboveApps) { choice ->
+                focus.clearFocus()
+                petLauncher.setLayer(choice)
+            }
+            Text(when {
+                petLauncher.aboveApps -> "切换到其他应用时，小狗也会留在屏幕上。只需悬浮窗权限。"
+                petLauncher.needsUsage -> "打开应用时，小狗会自动收起。除了悬浮窗权限，还需开启使用情况访问来识别桌面。授权前小狗会先隐藏。"
+                else -> "打开应用时自动收起，回到桌面再出现。桌面识别已开启。"
+            }, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+            Button(onClick = { if (petLauncher.needsUsage) requestUsage() else startOverlay() },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).coffeeButton()
+                    .testTag(if (petLauncher.needsUsage) "pet_usage_access" else "pet_start"),
                 shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = colors.onPrimary)) {
-                Text(if (overlay) "召唤小狗" else "授权悬浮窗并召唤")
+                Text(when {
+                    petLauncher.needsUsage -> "开启使用情况访问"
+                    !overlay -> "授权悬浮窗并召唤"
+                    else -> "召唤小狗"
+                })
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { OverlayService.hide(context) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text("临时隐藏") }
-                TextButton(onClick = { if (Settings.canDrawOverlays(context)) OverlayService.startFromActivity(context) else startOverlay() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text("恢复显示") }
+                TextButton(onClick = {
+                    when {
+                        petLauncher.needsUsage -> context.message("请先开启使用情况访问，或选择始终悬浮。")
+                        Settings.canDrawOverlays(context) -> OverlayService.startFromActivity(context)
+                        else -> startOverlay()
+                    }
+                }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text("恢复显示") }
                 TextButton(onClick = { OverlayService.stop(context); context.message("桌宠已停止。备忘提醒仍会保留。") }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(4.dp)) { Text("停止桌宠") }
             }
         }
@@ -267,10 +300,15 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
             TextButton(onClick = { helpVisible = true }) { Text("查看互动方式") }
         }
         SoftCard(section(SettingPart.ACCESS)) {
-            Text("提醒权限", style = MaterialTheme.typography.titleLarge)
+            Text("桌宠与提醒权限", style = MaterialTheme.typography.titleLarge)
             PermissionRow("悬浮窗", overlay, "桌宠显示需要此权限。") {
                 if (overlay) context.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
                 else startOverlay()
+            }
+            if (!petLauncher.aboveApps || petLauncher.desktopAccess) {
+                PermissionRow("使用情况访问", petLauncher.desktopAccess,
+                    if (petLauncher.aboveApps) "始终悬浮无需此权限，可在系统设置中关闭。" else "仅用于判断你是否回到手机桌面。",
+                    ::requestUsage)
             }
             PermissionRow("通知", notifications, "到期提醒通过系统通知送达。") {
                 if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) onNotificationPermission()
@@ -320,15 +358,56 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, onRefresh: () 
     if (historyVisible) QuoteHistoryDialog { historyVisible = false; onRefresh() }
     if (aiSettings) AiSettingsDialog { aiSettings = false }
     if (helpVisible) SettingsHelp("和小狗相处的小方法", "知道啦", { helpVisible = false },
+        "召唤小狗" to "设置好显示层级和权限后，点桌面上的 CuteDog 图标就能召唤。选择「只在桌面」时，回到手机桌面就能见到它。",
         "轻点和移动" to "轻点头、腿或尾巴，看看小狗的回应。长按后拖动就能移动。按多久才开始拖动，可以在「手势与默认位置」里调整。",
         "双击打开菜单" to "喂食、玩球或按住麦克风说话。点菜单外就能收起。点小狗旁的提醒勾选框，可以完成待办。",
         "说出日常指令" to "在首页、陪伴或桌宠菜单按住麦克风，松手发送。豆包听写本次语音，应用打开对应页面。修改记录前请核对并保存。")
     if (policyVisible) SettingsHelp("你的数据，由你决定", "知道了", { policyVisible = false },
         "本机记录" to "无需登录。六项日常工具可离线使用。应用不会读取通讯录、位置、其他应用的内容或屏幕。备忘录备份不含其他五项记录。",
+        "桌面识别" to "选择「只在桌面」时，使用情况访问权限用于在本机判断前台是否为手机桌面。选择「始终悬浮」无需这项权限，已授权时也可以在系统设置里关闭。",
         "语音与指令" to "按住说话时，录音实时发送给豆包听写。修改日常记录前会打开草稿供你确认。指令保存在本机聊天记录里，后续对话不会再发送这些指令。",
         "联网聊天" to "消息和近期上下文会发给你设置的服务商。长期记忆默认关闭，开启后会随请求发送。服务商可能收费，并按其隐私政策处理数据。",
         "清理与备份" to "密钥通过 Android Keystore 加密。你可以删除聊天、记忆或密钥。本机删除不会撤回已发送的数据。卸载或清除数据会删除本机记录，请先备份。",
         "提醒送达" to "强行停止、通知权限、节电限制或关机都可能影响提醒。重要事项请保留独立提醒渠道。")
+}
+
+@Composable
+private fun LayerChoices(aboveApps: Boolean, choose: (Boolean) -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val duration = if (LocalQuietMotion.current) 0 else 170
+    val shape = RoundedCornerShape(17.dp)
+    Row(Modifier.fillMaxWidth().selectableGroup().background(c.surfaceVariant, RoundedCornerShape(21.dp))
+        .padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(false, true).forEach { always ->
+            val selected = always == aboveApps
+            val ink by animateColorAsState(if (selected) c.onPrimary else c.onSurfaceVariant,
+                tween(duration), label = "层级图标颜色")
+            val lift by animateFloatAsState(if (selected) 1f else 0f, tween(duration), label = "层级卡片")
+            Column(Modifier.weight(1f)
+                .then(if (selected) Modifier.coffeeButton(17.dp) else Modifier.clip(shape))
+                .testTag(if (always) "pet_layer_always" else "pet_layer_desktop")
+                .selectable(selected, role = Role.RadioButton, onClick = { choose(always) })
+                .padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.size(42.dp, 33.dp), contentAlignment = Alignment.Center) {
+                    if (always) Box(Modifier.size(31.dp, 24.dp).graphicsLayer {
+                        translationX = 5.dp.toPx()
+                        translationY = 3.dp.toPx()
+                        rotationZ = 8f + 5f * lift
+                    }.background(ink.copy(alpha = .19f), RoundedCornerShape(7.dp)))
+                    Box(Modifier.size(34.dp, 29.dp).graphicsLayer {
+                        translationX = if (always) -3.dp.toPx() else 0f
+                        translationY = -2.dp.toPx() * lift
+                    }.background(Brush.linearGradient(listOf(ink.copy(alpha = .25f), ink.copy(alpha = .08f))),
+                        RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+                        NavGlyph(if (always) 2 else 0, selected, ink)
+                    }
+                }
+                Text(if (always) "始终悬浮" else "只在桌面", style = MaterialTheme.typography.titleMedium,
+                    color = if (selected) c.onPrimary else c.onSurfaceVariant)
+            }
+        }
+    }
 }
 
 @Composable

@@ -1,3 +1,5 @@
+# Keep the Android test runners executable in Linux and WSL checkouts.
+scripts/*.sh text eol=lf
 # Android verifies the packaged proof bytes against the frame manifest.
 app/src/main/assets/pet3d/*.json text eol=lf
 art/live2d/**/*.json text eol=lf

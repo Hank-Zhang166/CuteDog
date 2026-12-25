@@ -325,11 +325,29 @@ class Device:
         (directory / "observed.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
         return result
 
-    def overlay_frame(self):
+    def app_op(self, operation):
+        raw = self.adb("shell", "cmd", "appops", "get", PACKAGE, operation)
+        mode = re.search(r"\b" + re.escape(operation) + r":\s*(allow|ignore|deny|default|foreground)\b", raw)
+        if mode:
+            return mode[1]
+        if "No operations" in raw or "No op" in raw:
+            return "default"
+        raise AssertionError(f"Could not read the {operation} mode for {PACKAGE}")
+
+    def visible_overlays(self):
         dump = self.adb("shell", "dumpsys", "window", "windows")
-        for block in re.split(r"(?=  Window #\d+ Window\{)", dump):
+        if not re.search(r"Window #\d+ Window\{", dump):
+            raise AssertionError("WindowManager returned no observable windows")
+        for block in re.split(r"(?m)(?=^[ \t]*Window #\d+ Window\{)", dump):
             if PACKAGE not in block or not re.search(r"(?:ty|type)=(?:2038|APPLICATION_OVERLAY)", block):
                 continue
+            if re.search(r"\bmViewVisibility=(?:0x)?[48]\b|\b(?:mHasSurface|isOnScreen|isVisible)=false\b", block):
+                continue
+            if re.search(r"\b(?:mHasSurface|isOnScreen|isVisible)=true\b", block):
+                yield block
+
+    def overlay_frame(self):
+        for block in self.visible_overlays():
             frame = re.search(r"(?:mFrame|(?<!\w)frame)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", block)
             if frame is None:
                 frame = re.search(r"(?:mFrame|(?<!\w)frame)=\[(-?\d+),(-?\d+),(-?\d+),(-?\d+)\]", block)
@@ -338,6 +356,18 @@ class Device:
                 if bounds[2] > bounds[0] and bounds[3] > bounds[1]:
                     return bounds, block
         raise AssertionError("No visible CuteDog TYPE_APPLICATION_OVERLAY frame in WindowManager dump")
+
+    def wait_home_overlay(self):
+        self.adb("shell", "input", "keyevent", "KEYCODE_HOME")
+        self.wait_text("Phone")
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                return self.overlay_frame()
+            except AssertionError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(.4)
 
 
 def main():
@@ -383,6 +413,7 @@ def main():
                 "github_run_attempt": os.getenv("GITHUB_RUN_ATTEMPT"),
                 "scope": "Actual installed APK UI/overlay checks; no remote AI or physical-device performance claim."}
     prepared = False
+    original_ops = {}
     baseline = {}
     upgrade_title = "Upgrade-" + uuid.uuid4().hex[:12]
     upgrade_details = "Preserve this real UI reminder across the signed APK upgrade"
@@ -509,7 +540,7 @@ def main():
     def tabs():
         device.launch()
         paths = []
-        for label, marker, filename in [("首页", "桌宠设置与悬浮窗权限", "home"),
+        for label, marker, filename in [("首页", ("桌宠显示层级与权限", "桌宠设置与悬浮窗权限"), "home"),
                                          (MEMO_TAB, ("待办", "把小事记好"), "reminders"),
                                          ("陪伴", ("记忆", "清空聊天"), "chat"),
                                          ("小狗", ("我的小狗", "你的小狗，你的节奏"), "settings")]:
@@ -569,7 +600,20 @@ def main():
         return {"unconfigured_state_visible": True, "model_request_sent": False, "screenshot": path}
 
     def overlay():
-        device.adb("shell", "appops", "set", PACKAGE, "SYSTEM_ALERT_WINDOW", "allow")
+        # Only the installed final APK determines which special accesses it
+        # needs. Never alter a baseline APK's app-ops during the upgrade test.
+        operations = ["SYSTEM_ALERT_WINDOW"]
+        if re.search(r"\bandroid\.permission\.PACKAGE_USAGE_STATS\b", device.adb("shell", "dumpsys", "package", PACKAGE)):
+            operations.append("GET_USAGE_STATS")
+        before_ops = {op: device.app_op(op) for op in operations}
+        metadata["original_app_ops"] = before_ops
+        for op in operations:
+            if before_ops[op] == "allow":
+                continue
+            original_ops[op] = before_ops[op]
+            device.adb("shell", "cmd", "appops", "set", PACKAGE, op, "allow")
+            if device.app_op(op) != "allow":
+                raise AssertionError(f"Grant for {op} was not observed")
         device.adb("shell", "am", "force-stop", PACKAGE)
         device.launch()
         device.tap("小狗")
@@ -578,9 +622,7 @@ def main():
         services = device.adb("shell", "dumpsys", "activity", "services", PACKAGE)
         if "OverlayService" not in services or "isForeground=true" not in services:
             raise AssertionError("Overlay service is not foreground")
-        device.adb("shell", "input", "keyevent", "KEYCODE_HOME")
-        time.sleep(2)
-        before, window = device.overlay_frame()
+        before, window = device.wait_home_overlay()
         left, top, right, bottom = before
         if not (0 < right - left < device.width / 2 and 0 < bottom - top < device.height / 2):
             raise AssertionError("Overlay is not a small bounded window: " + str(before))
@@ -640,11 +682,16 @@ def main():
         (args.output / "outside-touch-resumed-activity.txt").write_text("\n".join(resumed_lines) + "\n")
         if dialer_package is None:
             raise AssertionError("Outside-window Phone tap did not produce both a resumed Dialer Activity and its visible UI")
+        if "GET_USAGE_STATS" in operations:
+            deadline = time.monotonic() + 12
+            while any(device.visible_overlays()):
+                if time.monotonic() >= deadline:
+                    raise AssertionError("Desktop-only pet still covers the dialer")
+                time.sleep(.4)
+            metadata["overlay_observed"]["hidden_over_dialer"] = True
         external_touch = device.screenshot("overlay-launcher-touch")
         metadata["overlay_observed"].update(launcher_touch_observed=True, external_package=dialer_package)
-        device.adb("shell", "input", "keyevent", "KEYCODE_HOME")
-        device.wait_text("Phone")
-        returned_frame, _ = device.overlay_frame()
+        returned_frame, _ = device.wait_home_overlay()
         metadata["overlay_observed"]["window_after_return_home"] = returned_frame
         device.launch()
         device.tap("小狗")
@@ -685,14 +732,18 @@ def main():
                 (args.output / "app-runtime-errors.txt").write_text("\n".join(errors))
             except Exception as error:
                 results.append({"name": "app-log-collection", "status": "failed", "error": str(error)})
-            cleanup = [("stop", ("shell", "am", "force-stop", PACKAGE)),
-                       ("overlay", ("shell", "appops", "set", PACKAGE, "SYSTEM_ALERT_WINDOW", "default"))]
+            cleanup = [("stop", ("shell", "am", "force-stop", PACKAGE))]
+            for op, mode in reversed(original_ops.items()):
+                label = "overlay" if op == "SYSTEM_ALERT_WINDOW" else "usage"
+                cleanup.append((label, ("shell", "cmd", "appops", "set", PACKAGE, op, mode)))
             if int(metadata["api"]) >= 33:
                 cleanup.append(("notifications", ("shell", "pm", "revoke", PACKAGE, "android.permission.POST_NOTIFICATIONS")))
             metadata["cleanup"] = []
             for label, command in cleanup:
                 try:
                     device.adb(*command)
+                    if label in ("overlay", "usage") and device.app_op(command[-2]) != command[-1]:
+                        raise AssertionError(f"Restoration of {command[-2]} was not observed")
                     metadata["cleanup"].append({"action": label, "status": "completed"})
                 except Exception as error:
                     metadata["cleanup"].append({"action": label, "status": "failed", "error": str(error)})

@@ -64,7 +64,7 @@ internal fun HomeScreen(
             Row(Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 IconButton(onClick = onPetSettings, modifier = Modifier.testTag("home_pet_settings").creamCard(24.dp)) {
-                    Icon(painterResource(R.drawable.ic_notification), "桌宠设置与悬浮窗权限",
+                    Icon(painterResource(R.drawable.ic_notification), "桌宠显示层级与权限",
                         tint = colors.primary, modifier = Modifier.size(25.dp))
                 }
                 Column {
@@ -83,13 +83,17 @@ internal fun HomeScreen(
         if (voiceStatus.isNotBlank()) Text(voiceStatus, color = colors.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium)
         HomeTools(reminders.count { !it.completed }, onTool)
-        if (!petLauncher.allowed) {
-            FilledTonalButton(onClick = petLauncher.start,
+        if (!petLauncher.allowed || petLauncher.needsUsage) {
+            FilledTonalButton(onClick = if (petLauncher.needsUsage) onPetSettings else petLauncher.start,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("home_grant_overlay"),
                 shape = RoundedCornerShape(18.dp)) {
                 PawMark(Modifier.size(21.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("开启悬浮窗，让小狗随应用出现")
+                Text(when {
+                    petLauncher.needsUsage -> "设置桌宠，让小狗在桌面等你"
+                    petLauncher.aboveApps -> "开启悬浮窗，让小狗随时陪你"
+                    else -> "开启悬浮窗，让小狗住到桌面上"
+                })
             }
         }
         if (quote != null) {

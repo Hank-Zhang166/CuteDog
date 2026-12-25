@@ -33,9 +33,10 @@ RESTORABLE_PERMISSION_FLAGS = {
     "USER_SENSITIVE_WHEN_DENIED": "user-sensitive-when-denied",
 }
 MEMO_TAB = ("日常", "备忘录", "事项")
-PAGE_MARKERS = {"home": ("桌宠设置与悬浮窗权限",), "reminders": ("待办", "新建"),
+PAGE_MARKERS = {"home": ("桌宠显示层级与权限",), "reminders": ("待办", "新建"),
                 "companion": ("记忆", "设置"), "settings": ("我的小狗",)}
-LEGACY_PAGE_MARKERS = {"reminders": ("把小事记好",), "companion": ("记忆", "清空聊天"),
+LEGACY_PAGE_MARKERS = {"home": ("桌宠设置与悬浮窗权限",),
+                       "reminders": ("把小事记好",), "companion": ("记忆", "清空聊天"),
                        "settings": ("你的小狗，你的节奏",)}
 
 
@@ -127,8 +128,8 @@ def parse_metrics(raw, scope):
     return rows
 
 
-def parse_app_op(raw):
-    match = re.search(r"SYSTEM_ALERT_WINDOW:\s*(allow|ignore|deny|default|foreground)\b", raw)
+def parse_app_op(raw, operation="SYSTEM_ALERT_WINDOW"):
+    match = re.search(r"\b" + re.escape(operation) + r":\s*(allow|ignore|deny|default|foreground)\b", raw)
     if match:
         return match[1]
     if "No operations" in raw or "No op" in raw:
@@ -202,11 +203,11 @@ class ProfileNotificationPermission:
 
 def visible_overlay_blocks(raw):
     result = []
-    for block in re.split(r"(?=\s*Window #\d+ Window\{)", raw):
+    for block in re.split(r"(?m)(?=^[ \t]*Window #\d+ Window\{)", raw):
         if PACKAGE not in block or not re.search(r"(?:ty|type)=(?:2038|APPLICATION_OVERLAY)", block):
             continue
         # A retained hidden WindowState is not an observable overlay surface.
-        if "mViewVisibility=0x8" in block or "mViewVisibility=8" in block or "mHasSurface=false" in block:
+        if re.search(r"\bmViewVisibility=(?:0x)?[48]\b|\b(?:mHasSurface|isOnScreen|isVisible)=false\b", block):
             continue
         if "mHasSurface=true" in block or "isOnScreen=true" in block or "isVisible=true" in block:
             result.append(block)
@@ -217,8 +218,12 @@ def visible_pet_rectangles(raw):
     rectangles = []
     for block in visible_overlay_blocks(raw):
         frame = re.search(r"\b(?:frame|mFrame)=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", block)
+        if frame is None:
+            frame = re.search(r"\b(?:frame|mFrame)=\[(-?\d+),(-?\d+),(-?\d+),(-?\d+)\]", block)
         if frame:
-            rectangles.append(tuple(map(int, frame.groups())))
+            bounds = tuple(map(int, frame.groups()))
+            if bounds[2] > bounds[0] and bounds[3] > bounds[1]:
+                rectangles.append(bounds)
     return rectangles
 
 
@@ -519,8 +524,22 @@ class Device:
         self.tap(start_label, scroll=True)
         self.wait(lambda: self.service_state()["foreground"], 12, "Overlay service did not become foreground")
         self.run("shell", "input", "keyevent", "KEYCODE_HOME")
-        self.wait(lambda: bool(visible_overlay_blocks(self.run("shell", "dumpsys", "window", "windows"))),
-                  12, "Overlay did not expose a visible TYPE_APPLICATION_OVERLAY surface")
+        self.await_home_overlay()
+
+    def await_home_overlay(self):
+        # The monitor samples the resumed app asynchronously. A retained but
+        # hidden WindowState is not sufficient to start measuring the renderer.
+        resolved = self.run("shell", "cmd", "package", "resolve-activity", "--brief",
+                            "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+        component = re.search(r"(?m)^\s*([\w.]+)/[\w.$]+\s*$", resolved)
+        if component is None:
+            raise AssertionError("Cannot identify the emulator's default HOME activity")
+        def ready():
+            activities = self.run("shell", "dumpsys", "activity", "activities")
+            if not any(component[1] + "/" in line and "ResumedActivity" in line for line in activities.splitlines()):
+                return False
+            return bool(visible_pet_rectangles(self.run("shell", "dumpsys", "window", "windows")))
+        self.wait(ready, 15, "HOME did not resume with a visible CuteDog overlay")
 
     def stop_overlay(self, stop_label):
         self.launch()
@@ -680,8 +699,9 @@ def main():
               "limitations": ["Emulator CPU, GPU, memory and latency are environment observations, not phone battery or thermal measurements.",
                               "Short PSS trends cannot prove absence of leaks. Use long physical-device sessions and heap/allocation profiling for a release claim.",
                               "Screen-off tests do not prove secure credential-lockscreen, OEM battery optimization, Doze alarms or reboot behavior."]}
-    initial_mode = initial_timeout = initial_screen = None
-    changed_op = changed_timeout = app_mutated = False
+    initial_timeout = initial_screen = None
+    changed_timeout = app_mutated = False
+    original_ops, changed_ops = {}, {}
     notification_permission = ProfileNotificationPermission(device)
     exit_code = 1
 
@@ -764,11 +784,20 @@ def main():
         report["installed_base_apk_sha256"] = checksum
         if args.expected_apk_sha256 and checksum != args.expected_apk_sha256.lower():
             raise RuntimeError("Installed APK differs from the expected hash")
-        initial_raw = device.run("shell", "cmd", "appops", "get", PACKAGE, "SYSTEM_ALERT_WINDOW")
-        device.evidence("original-overlay-appop.txt", initial_raw)
-        initial_mode = parse_app_op(initial_raw)
-        if initial_mode is None:
-            raise RuntimeError("Original overlay app-op is unknown; refusing to overwrite unrestorable state")
+        operations = {"overlay": "SYSTEM_ALERT_WINDOW"}
+        # Older signed builds did not request usage access. Inspect the installed
+        # package, not the source revision of these host tools.
+        package_dump = device.run("shell", "dumpsys", "package", PACKAGE)
+        if re.search(r"\bandroid\.permission\.PACKAGE_USAGE_STATS\b", package_dump):
+            operations["usage"] = "GET_USAGE_STATS"
+        for label, op in operations.items():
+            initial_raw = device.run("shell", "cmd", "appops", "get", PACKAGE, op)
+            device.evidence(f"original-{label}-appop.txt", initial_raw)
+            mode = parse_app_op(initial_raw, op)
+            if mode not in MODES:
+                raise RuntimeError(f"Original {op} mode is unknown; refusing to overwrite unrestorable state")
+            original_ops[op] = mode
+        report["initial_app_ops"] = original_ops
         initial_screen = device.screen_state()
         initial_timeout = device.run("shell", "settings", "get", "system", "screen_off_timeout").strip()
         hz = device.run("shell", "getconf", "CLK_TCK", check=False).strip()
@@ -777,8 +806,14 @@ def main():
         device.run("shell", "am", "force-stop", PACKAGE)
         if api >= 33:
             report["notification_permission_setup"] = check("prepare-notification-permission", notification_permission.prepare)
-        changed_op = True
-        device.run("shell", "cmd", "appops", "set", PACKAGE, "SYSTEM_ALERT_WINDOW", "allow")
+        for label, op in operations.items():
+            # The overlay permission is explicitly revoked later in this run.
+            if op == "GET_USAGE_STATS" and original_ops[op] == "allow":
+                continue
+            changed_ops[f"restore-{label}-appop"] = op
+            device.run("shell", "cmd", "appops", "set", PACKAGE, op, "allow")
+            if parse_app_op(device.run("shell", "cmd", "appops", "get", PACKAGE, op), op) != "allow":
+                raise AssertionError(f"Grant for {op} was not observed")
         changed_timeout = True
         device.run("shell", "settings", "put", "system", "screen_off_timeout", "600000")
         device.run("shell", "input", "keyevent", "KEYCODE_WAKEUP")
@@ -816,6 +851,7 @@ def main():
         device.run("shell", "input", "keyevent", "KEYCODE_WAKEUP")
         device.run("shell", "wm", "dismiss-keyguard")
         check("screen-resumed-and-keyguard-dismissed", device.await_unlocked)
+        check("home-overlay-restored-after-unlock", device.await_home_overlay)
         device.capture_scene("overlay-resumed")
         device.stage = "resumed-overlay-measurement"
         time.sleep(3)
@@ -863,8 +899,8 @@ def main():
         device.stage = "restoration"
         # Host-side restoration can safely terminate the app without killing an instrumentation runner.
         restoration = [("stop-test-app", ("shell", "am", "force-stop", PACKAGE))] if app_mutated else []
-        if changed_op and initial_mode in MODES:
-            restoration.append(("restore-overlay-appop", ("shell", "cmd", "appops", "set", PACKAGE, "SYSTEM_ALERT_WINDOW", initial_mode)))
+        for name, op in reversed(changed_ops.items()):
+            restoration.append((name, ("shell", "cmd", "appops", "set", PACKAGE, op, original_ops[op])))
         if changed_timeout:
             operation = ("delete", "system", "screen_off_timeout") if initial_timeout == "null" else ("put", "system", "screen_off_timeout", initial_timeout)
             restoration.append(("restore-screen-timeout", ("shell", "settings", *operation)))
@@ -874,8 +910,10 @@ def main():
             device.stage = name
             try:
                 device.run(*command)
-                if name == "restore-overlay-appop" and parse_app_op(device.run("shell", "cmd", "appops", "get", PACKAGE, "SYSTEM_ALERT_WINDOW")) != initial_mode:
-                    raise AssertionError("Overlay app-op restoration was not observed")
+                if name in changed_ops:
+                    op = changed_ops[name]
+                    if parse_app_op(device.run("shell", "cmd", "appops", "get", PACKAGE, op), op) != original_ops[op]:
+                        raise AssertionError(f"Restoration of {op} was not observed")
                 if name == "restore-screen-timeout" and device.run("shell", "settings", "get", "system", "screen_off_timeout").strip() != initial_timeout:
                     raise AssertionError("Screen timeout restoration was not observed")
                 report["restoration"].append({"name": name, "status": "passed"})

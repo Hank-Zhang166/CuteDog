@@ -18,6 +18,9 @@ class PetSettings(context: Context) {
     var activity: String
         get() = p.getString("activity", "balanced")!!
         set(v) { p.edit().putString("activity", v).apply() }
+    var aboveApps: Boolean
+        get() = p.getBoolean("aboveApps", false)
+        set(v) { p.edit().putBoolean("aboveApps", v).apply() }
     var locked: Boolean
         get() = p.getBoolean("locked", false)
         set(v) { p.edit().putBoolean("locked", v).apply() }

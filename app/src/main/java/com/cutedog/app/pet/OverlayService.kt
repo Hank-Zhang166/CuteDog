@@ -32,6 +32,9 @@ class OverlayService : Service() {
     private lateinit var prefs: PetSettings
     private val main = Handler(Looper.getMainLooper())
     private val bubbleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val layer = DesktopVisibility(this, bubbleScope) { reconcileVisibleState() }
+    private var resumePanelAfterChat = false
+    private val expireChatPanel = Runnable { resumePanelAfterChat = false }
     private var attached = false
     private var hidden = false
     private var menu: PetMenuView? = null
@@ -63,8 +66,10 @@ class OverlayService : Service() {
     private var spaceAvailable = true
     private var lastMotion = 0L
     private val overlayPermissionListener = AppOpsManager.OnOpChangedListener { op, packageName ->
-        if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && packageName == this.packageName)
-            main.post { if (!Settings.canDrawOverlays(this)) stopSelf() }
+        if (packageName == this.packageName) main.post {
+            if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && !Settings.canDrawOverlays(this)) stopSelf()
+            if (op == AppOpsManager.OPSTR_GET_USAGE_STATS && attached) reconcileVisibleState(refresh = true)
+        }
     }
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key != "x" && key != "y") main.post { configure(); if (attached) safelyUpdate() }
@@ -73,7 +78,8 @@ class OverlayService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> reconcileVisibleState()
-                PetEvents.MODEL_ACTION -> if (!hidden && spaceAvailable && getSystemService(PowerManager::class.java).isInteractive && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+                Intent.ACTION_TIME_CHANGED -> reconcileVisibleState(refresh = true)
+                PetEvents.MODEL_ACTION -> if (layer.allowed && !hidden && spaceAvailable && getSystemService(PowerManager::class.java).isInteractive && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
                     PetEvents.action(intent)?.let(pet::react)
                 }
             }
@@ -269,7 +275,12 @@ class OverlayService : Service() {
         configure()
         bubbleScope.launch {
             PetInteractionMenu.chatVisible.collect { visible ->
-                val visibility = if (visible) View.INVISIBLE else View.VISIBLE
+                if (!visible && resumePanelAfterChat) {
+                    main.removeCallbacks(expireChatPanel)
+                    main.postDelayed(expireChatPanel, 1500L)
+                    restoreChatPanelIfReady()
+                }
+                val visibility = if (visible || !layer.allowed) View.INVISIBLE else View.VISIBLE
                 menu?.let {
                     if (visible) it.stopVoice()
                     it.visibility = visibility
@@ -283,11 +294,15 @@ class OverlayService : Service() {
         pet.onDrag = ::dragPet
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_TIME_CHANGED)
             addAction(PetEvents.MODEL_ACTION)
         }
         androidx.core.content.ContextCompat.registerReceiver(this, events, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
         getSharedPreferences("pet", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settingsListener)
-        getSystemService(AppOpsManager::class.java).startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, overlayPermissionListener)
+        getSystemService(AppOpsManager::class.java).apply {
+            startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, overlayPermissionListener)
+            startWatchingMode(AppOpsManager.OPSTR_GET_USAGE_STATS, packageName, overlayPermissionListener)
+        }
     }
     private fun dragPet(phase: Drag, dx: Float, dy: Float) {
         if (phase == Drag.PRESS) {
@@ -382,14 +397,42 @@ class OverlayService : Service() {
         reconcileVisibleState()
         if (attached) updateReminder(dogReminders.display.value)
     }
-    private fun reconcileVisibleState() {
-        val visible = attached && !hidden && spaceAvailable && getSystemService(PowerManager::class.java).isInteractive && !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun reconcileVisibleState(refresh: Boolean = false) {
+        val available = attached && !hidden && spaceAvailable && getSystemService(PowerManager::class.java).isInteractive &&
+            !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+        val above = prefs.aboveApps
+        layer.configure(available && (above || !mainActivityVisible), above, refresh)
+        val visible = available && layer.allowed
+        val wasVisible = pet.visibility == View.VISIBLE
         dogReminders.setVisible(visible)
         pet.visibility = if (visible) View.VISIBLE else View.GONE
         main.removeCallbacks(motion)
-        if (visible) { pet.resume(); lastMotion = 0; main.post(motion) }
-        else { dismissInteractionMenu(); pet.pause(); cancelSnap(); dismissBubble(); lastMotion = 0 }
+        lastMotion = 0
+        if (visible) {
+            pet.resume()
+            main.post(motion)
+            if (!wasVisible && bubble == null) dogReminders.display.value?.let(::updateReminder)
+            restoreChatPanelIfReady()
+        } else {
+            // No hidden hit target survives the switch. Rebuild a menu only on the
+            // immediate return from the chat opened by that menu.
+            if (!available || mainActivityVisible || refresh) resumePanelAfterChat = false
+            else if (menuOpen && PetInteractionMenu.chatVisible.value) resumePanelAfterChat = true
+            dismissInteractionMenu()
+            pet.pause()
+            cancelSnap()
+            dismissBubble()
+        }
     }
+
+    private fun restoreChatPanelIfReady() {
+        if (resumePanelAfterChat && !PetInteractionMenu.chatVisible.value && layer.allowed && pet.isShown) {
+            resumePanelAfterChat = false
+            main.removeCallbacks(expireChatPanel)
+            showInteractionMenu()
+        }
+    }
+
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) { super.onConfigurationChanged(newConfig); legacyInsets = null; dismissBubble(); configure(); safelyUpdate(); pet.requestApplyInsets() }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
@@ -562,7 +605,7 @@ class OverlayService : Service() {
     }
 
     private fun updateReminder(display: DogReminder?) {
-        if (display == null || dragging) {
+        if (display == null || dragging || !layer.allowed) {
             dismissBubble()
             return
         }
@@ -576,7 +619,7 @@ class OverlayService : Service() {
         attachBubble(view, display)
     }
     private fun attachBubble(view: PetBubbleView, display: DogReminder) {
-        if (hidden || !spaceAvailable || !getSystemService(PowerManager::class.java).isInteractive || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        if (!layer.allowed || hidden || !spaceAvailable || !getSystemService(PowerManager::class.java).isInteractive || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
         cancelSnap()
         dismissBubble()
         route.clear()
@@ -648,7 +691,21 @@ class OverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     companion object {
         private var activeOverlay: OverlayService? = null
-        internal fun dismissMenuForReview() { activeOverlay?.dismissInteractionMenu() }
+        private var mainActivityVisible = false
+        internal fun setAppVisible(visible: Boolean) {
+            mainActivityVisible = visible
+            activeOverlay?.let { if (!it.prefs.aboveApps) it.reconcileVisibleState() }
+        }
+        internal fun refreshLayer(context: Context) {
+            val service = activeOverlay ?: return
+            if (context.packageName == service.packageName) service.reconcileVisibleState(refresh = true)
+        }
+        internal fun dismissMenuForReview() {
+            activeOverlay?.let {
+                it.resumePanelAfterChat = false
+                it.dismissInteractionMenu()
+            }
+        }
         internal val voiceReady get() = activeOverlay?.microphoneReady == true
         private const val START_FROM_APP = "pet.start_from_app"
         private const val PREPARE_VOICE = "pet.prepare_voice"

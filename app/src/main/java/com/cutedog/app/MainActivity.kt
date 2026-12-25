@@ -49,8 +49,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        OverlayService.setAppVisible(true)
         // Wait until the activity is in the foreground. A plain resume must respect Hide/Stop.
         if (petLaunch.takeLaunch() && Settings.canDrawOverlays(this)) summonPet()
+    }
+
+    override fun onPause() {
+        OverlayService.setAppVisible(false)
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
