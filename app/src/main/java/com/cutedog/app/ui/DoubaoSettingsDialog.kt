@@ -13,7 +13,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,7 +66,7 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
             ) {
                 Text("豆包实时语音", style = MaterialTheme.typography.headlineSmall)
                 Text("用豆包语音控制台的密钥连接 Seeduplex。填写豆包搜索 Custom 版密钥后，小狗可以按需查网。", style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(
+                CreamField(
                     voiceKey,
                     { voiceKey = it.take(512) },
                     label = { Text("豆包语音 API Key") },
@@ -79,7 +78,7 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     enabled = !busy,
                 )
-                OutlinedTextField(
+                CreamField(
                     searchKey,
                     { searchKey = it.take(512) },
                     label = { Text("豆包搜索 API Key（可选）") },

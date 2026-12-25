@@ -74,7 +74,7 @@ internal fun ReminderBackupDialog(onDismiss: () -> Unit, onChanged: () -> Unit) 
                 Text("把事项安心保存", style = MaterialTheme.typography.headlineMedium)
                 Text("备份文件只包含事项，不包含聊天、记忆或密钥。请保存在你信任的位置。", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Button(onClick = export, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("reminders_export")) { Text("导出事项备份") }
-                OutlinedButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("reminders_import")) { Text("选择备份文件") }
+                CreamButton(onClick = { importLauncher.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("reminders_import")) { Text("选择备份文件") }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (count >= 0) SoftCard(Modifier.fillMaxWidth()) {
                     Text("准备恢复 $count 件事项", style = MaterialTheme.typography.titleMedium)
@@ -85,7 +85,7 @@ internal fun ReminderBackupDialog(onDismiss: () -> Unit, onChanged: () -> Unit) 
                 }
                 status?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                rollbackId?.let { id -> OutlinedButton(onClick = {
+                rollbackId?.let { id -> CreamButton(onClick = {
                     busy = true
                     scope.launch { try { withContext(Dispatchers.IO) { backup.restoreBackup(id) }; rollbackId = null; snapshotsRevision++; status = "已恢复替换前的事项。"; onChanged() } catch (e: Exception) { error = e.message ?: "恢复失败。" } finally { busy = false } }
                 }, enabled = !busy) { Text("撤销本次替换") } }

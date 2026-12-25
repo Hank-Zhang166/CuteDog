@@ -17,6 +17,8 @@ import com.cutedog.app.chat.ChatRepository
 import com.cutedog.app.data.ReminderRepository
 import com.cutedog.app.life.DateBook
 import com.cutedog.app.life.ItemStore
+import com.cutedog.app.life.VoiceReview
+import com.cutedog.app.life.parseVoiceAction
 import com.cutedog.app.reminder.ReminderScheduler
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -158,6 +160,100 @@ class ProductFlowsTest {
             dates.marks = emptyList()
             choices.edit().remove("menus").remove("bags").apply()
             store.list().filter { it.name == name }.forEach { store.delete(it.id) }
+        }
+    }
+
+    private fun speak(text: String, expected: String) {
+        val action = requireNotNull(parseVoiceAction(text))
+        compose.activityRule.scenario.onActivity { assertTrue(VoiceReview.open(it, action)) }
+        compose.waitUntil(8000) { compose.onAllNodesWithText(expected).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun spokenMemoKeepsBothTimesUntilExplicitSave() {
+        val repository = ReminderRepository(context)
+        val before = repository.list()
+        speak("明天九点提醒我要在明晚5点开会", "确认语音备忘录")
+        compose.onNodeWithTag("reminder_title").assertTextContains("17:00 开会", substring = true)
+        compose.onNodeWithTag("reminder_time").assertTextContains("09:00", substring = true)
+        assertEquals(before, repository.list())
+        compose.onNodeWithText("取消").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("reminder_save").fetchSemanticsNodes().isEmpty() }
+        assertEquals(before, repository.list())
+        speak("明天九点提醒我要在明晚5点开会", "确认语音备忘录")
+        compose.onNodeWithTag("reminder_title").performTextReplacement(fixture("17:00 开会"))
+        compose.activityRule.scenario.recreate()
+        compose.onNodeWithTag("reminder_title").assertTextContains(fixture("17:00 开会"))
+        compose.onNodeWithTag("reminder_save").performClick()
+        compose.waitUntil(5000) { reminders().size == 1 }
+        val alarm = java.time.LocalDate.now().plusDays(1).atTime(9, 0).atZone(java.time.ZoneId.systemDefault())
+        assertEquals(alarm.toInstant().toEpochMilli(), reminders().single().dueAt)
+        assertEquals(fixture("17:00 开会"), reminders().single().title)
+    }
+
+    @Test fun builtInSamplesStayOutOfTheUsersRecords() {
+        val dates = DateBook(context)
+        val store = ItemStore.get(context)
+        val repo = ReminderRepository(context)
+        assumeTrue("Requires unused examples", dates.marks.isEmpty() && store.list().isEmpty() && repo.list().isEmpty())
+        fun open(page: String) {
+            compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("life_$page").performScrollTo().performClick()
+        }
+        fun cancel() {
+            compose.onNodeWithText("取消").performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithText("取消").fetchSemanticsNodes().isEmpty() }
+        }
+        open("memo")
+        compose.onNodeWithTag("memo_example_0").performClick()
+        compose.onNodeWithTag("reminder_title").assertTextContains("起身喝水")
+        cancel()
+        open("items")
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("items_example_0").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("items_example_0").performClick()
+        compose.onNodeWithText("套用位置示例").assertExists()
+        cancel()
+        open("anniversary")
+        compose.onNodeWithText("在一起的第一天").performClick()
+        compose.onNodeWithText("保存").performClick()
+        compose.onNodeWithText("请选择日期").assertExists()
+        cancel()
+        assertTrue(dates.marks.isEmpty() && store.list().isEmpty() && repo.list().isEmpty())
+    }
+
+    @Test fun dailyVoiceEditsRequireReviewAndCanBeCancelled() {
+        val dates = DateBook(context)
+        val choices = context.getSharedPreferences("daily_choices", 0)
+        val store = ItemStore.get(context)
+        assumeTrue("Use an empty daily library", dates.cycles.isEmpty() && dates.marks.isEmpty() &&
+            choices.all.isEmpty() && store.list().isEmpty())
+        fun cancel() {
+            compose.onNodeWithText("取消").performClick()
+            compose.waitUntil(5000) { compose.onAllNodesWithText("取消").fetchSemanticsNodes().isEmpty() }
+        }
+        try {
+            speak("记录今天经期开始，有点腰酸", "确认经期记录")
+            compose.onNodeWithText("有点腰酸").assertExists()
+            cancel()
+            assertTrue(dates.cycles.isEmpty())
+            speak("记一下妈妈的生日是六月八号", "确认纪念日")
+            compose.onNodeWithText("妈妈的生日").assertExists()
+            cancel()
+            assertTrue(dates.marks.isEmpty())
+            speak("记一下护照放在衣柜第二层", "确认物品位置")
+            compose.onNodeWithText("衣柜第二层").assertExists()
+            cancel()
+            assertTrue(store.list().isEmpty())
+            speak("把雨伞加入旅行清单", "确认保存")
+            compose.onNodeWithText("物品名称").assertTextContains("雨伞")
+            cancel()
+            speak("把牛肉面加入正餐", "确认保存")
+            compose.onNodeWithText("菜名或店名").assertTextContains("牛肉面")
+            cancel()
+            assertTrue(choices.all.isEmpty())
+            speak("抽个早餐", "换一个")
+            assertTrue(choices.contains("menus"))
+        } finally {
+            choices.edit().remove("menus").apply()
         }
     }
 

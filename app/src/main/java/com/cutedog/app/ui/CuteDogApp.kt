@@ -8,9 +8,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.background
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.draw.shadow
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,12 +34,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
-fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchSequence: Int = 0,
-               openChat: Boolean = false, showMissed: Boolean = false, lifePage: String? = null) {
+internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchSequence: Int = 0,
+               openChat: Boolean = false, showMissed: Boolean = false, lifePage: String? = null,
+               review: VoiceReview? = null) {
     val context = LocalContext.current
     val onboarding = remember { context.getSharedPreferences("onboarding", 0) }
     var introduced by rememberSaveable { mutableStateOf(onboarding.getBoolean("completed", false)) }
-    if (!introduced && initialReminderId == 0L && !openDaily && !openChat && !showMissed) {
+    var currentReview by rememberSaveable { mutableStateOf<VoiceReview?>(null) }
+    if (!introduced && initialReminderId == 0L && !openDaily && !openChat && !showMissed &&
+        review == null && currentReview == null) {
         OnboardingScreen { onboarding.edit().putBoolean("completed", true).apply(); introduced = true }
         return
     }
@@ -55,6 +55,7 @@ fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchS
     var tab by rememberSaveable { mutableIntStateOf(if (initialReminderId > 0) 1 else 0) }
     var section by rememberSaveable { mutableStateOf<LifeSection?>(null) }
     fun navigate(index: Int, target: LifeSection? = null) {
+        currentReview = null
         section = target
         tab = index
     }
@@ -150,14 +151,31 @@ fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchS
     LaunchedEffect(editingId) {
         if (editingId > 0 && editing?.id != editingId) editing = withContext(Dispatchers.IO) { repository.get(editingId) }
     }
-    fun edit(item: Reminder?, title: String = "", dueAt: Long? = null) {
+    fun edit(item: Reminder?, title: String = "", dueAt: Long? = null, fromVoice: Boolean = false) {
+        if (!fromVoice) currentReview = null
         editorDraftToken = java.util.UUID.randomUUID().toString()
         editingId = item?.id ?: 0L
         draftTitle = title
         draftTime = dueAt
         editing = item
         editorVisible = true
-        if (title.isNotBlank()) quickToken = editorDraftToken
+        if (!fromVoice && title.isNotBlank()) quickToken = editorDraftToken
+    }
+    var replacement by rememberSaveable { mutableStateOf<VoiceReview?>(null) }
+    fun showReview(request: VoiceReview) {
+        val action = request.action
+        val page = LifeSection.entries.firstOrNull { it.key == action.page } ?: return
+        navigate(1, page)
+        currentReview = request
+        missedVisible = false
+        occurrenceId = 0
+        editorVisible = false
+        if (action is MemoVoice) edit(null, action.title, action.dueAt, fromVoice = true)
+    }
+    LaunchedEffect(review?.id) {
+        if (review != null && currentReview?.id != review.id) {
+            if (editorVisible) replacement = review else showReview(review)
+        }
     }
     fun completeGroup(item: Reminder, offerUndo: Boolean = true) {
         if (item.id in changing) return
@@ -187,29 +205,21 @@ fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchS
     fun complete(item: Reminder) {
         if (!item.completed && item.repeat != "none") occurrenceId = item.id else completeGroup(item)
     }
-    val palette = MaterialTheme.colorScheme
     val keyboardOpen = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
     val labels = listOf("首页", "日常", "陪伴", "小狗")
     val visibleItems = if (changing.isEmpty()) items else items.map { old ->
         changing[old.id]?.let { old.copy(completed = it) } ?: old
     }
     Scaffold(
-        modifier = Modifier.imePadding(),
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.imePadding().milkBackground(),
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         snackbarHost = { SnackbarHost(notices, Modifier.padding(bottom = if (section == LifeSection.MEMO) 72.dp else 0.dp)) },
         bottomBar = {
-            if (!wide && !keyboardOpen) NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp,
-                modifier = Modifier.shadow(12.dp, ambientColor = palette.primary, spotColor = palette.primary)) {
-                labels.forEachIndexed { index, label ->
-                    NavigationBarItem(selected = tab == index, onClick = { navigate(index) }, modifier = Modifier.testTag("nav_$index"),
-                        icon = { NavGlyph(index, tab == index) }, label = { Text(label) },
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primaryContainer))
-                }
-            }
+            if (!wide && !keyboardOpen) BottomTabs(labels, tab) { navigate(it) }
         }
     ) { padding ->
-        Row(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
-            .background(Brush.linearGradient(listOf(palette.surfaceBright, palette.background, palette.surfaceContainer)))) {
+        Row(Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()) {
             if (wide) NavigationRail(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxHeight()) {
                 Spacer(Modifier.height(26.dp))
                 labels.forEachIndexed { index, label ->
@@ -218,7 +228,7 @@ fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchS
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.widthIn(max = 1000.dp).fillMaxSize()) {
+            Column(Modifier.widthIn(max = 1000.dp).fillMaxSize().arrive(section ?: tab)) {
             if (loadError != null) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -232,7 +242,7 @@ fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchS
                 0 -> HomeScreen(visibleItems, quote, { edit(null) }, { navigate(1, LifeSection.MEMO) }, { navigate(2) }, { navigate(3) }, { edit(it) }, { complete(it) }, {
                     quote?.let { current -> scope.launch { withContext(Dispatchers.IO) { daily.toggleFavorite(current.id) }; revision++ } }
                 })
-                1 -> LifeScreen(section, visibleItems.count { !it.completed }, { section = it }) { back ->
+                1 -> LifeScreen(section, visibleItems.count { !it.completed }, { navigate(1, it) }, currentReview) { back ->
                     memoState.SaveableStateProvider("memo") {
                         RemindersScreen(visibleItems, { edit(null) }, { edit(it) }, { complete(it) }, { revision++ },
                             quickText, { quickText = it }, savingReminder, { item ->
@@ -257,10 +267,10 @@ fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchS
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("${occurrence.title} · ${repeatLabel(occurrence.repeat)}。完成本次后会显示下一期事项；结束整组后可以在已完成中重新开启。")
             Button(onClick = { scope.launch { try { withContext(Dispatchers.IO) { scheduler.completeOccurrence(occurrence.id, occurrence.dueAt) }; revision++; occurrenceId = 0; context.message("本次已完成，下一次仍会提醒。") } catch (e: CancellationException) { throw e } catch (e: Exception) { context.message("操作失败，请重试。") } } }, modifier = Modifier.fillMaxWidth()) { Text("完成本次") }
-            OutlinedButton(onClick = { occurrenceId = 0; completeGroup(occurrence) }, modifier = Modifier.fillMaxWidth()) { Text("结束整组重复") }
+            CreamButton(onClick = { occurrenceId = 0; completeGroup(occurrence) }, modifier = Modifier.fillMaxWidth()) { Text("结束整组重复") }
         }
     }, confirmButton = { TextButton(onClick = { occurrenceId = 0 }) { Text("取消") } })
-    if (editorVisible && (editingId == 0L || editing?.id == editingId)) key(editorDraftToken) { ReminderEditor(editing, initialTitle = draftTitle, initialDueAt = draftTime, saving = savingReminder, onDismiss = { if (!savingReminder) editorVisible = false }, onSave = { reminder ->
+    if (editorVisible && (editingId == 0L || editing?.id == editingId)) key(editorDraftToken) { ReminderEditor(editing, initialTitle = draftTitle, initialDueAt = draftTime, voice = currentReview?.action as? MemoVoice, saving = savingReminder, onDismiss = { if (!savingReminder) editorVisible = false }, onSave = { reminder ->
         writes.save(context, reminder, editorDraftToken)
     }, onDelete = { item ->
         scope.launch {
@@ -269,5 +279,15 @@ fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false, launchS
             catch (e: Exception) { context.message("删除失败，请重试。") }
         }
     })
+    }
+    replacement?.let { next ->
+        AlertDialog(onDismissRequest = { replacement = null },
+            title = { Text("打开新的语音指令？") },
+            text = { Text("当前事项还在编辑。继续会放弃未保存的修改，也可以稍后到「陪伴」查看指令。") },
+            confirmButton = { TextButton(enabled = !savingReminder, onClick = {
+                replacement = null
+                showReview(next)
+            }) { Text("切换指令") } },
+            dismissButton = { TextButton(onClick = { replacement = null }) { Text("继续编辑") } })
     }
 }

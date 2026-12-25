@@ -648,6 +648,7 @@ class OverlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
     companion object {
         private var activeOverlay: OverlayService? = null
+        internal fun dismissMenuForReview() { activeOverlay?.dismissInteractionMenu() }
         internal val voiceReady get() = activeOverlay?.microphoneReady == true
         private const val START_FROM_APP = "pet.start_from_app"
         private const val PREPARE_VOICE = "pet.prepare_voice"

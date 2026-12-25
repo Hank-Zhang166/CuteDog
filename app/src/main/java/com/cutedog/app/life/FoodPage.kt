@@ -2,6 +2,7 @@ package com.cutedog.app.life
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -15,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -25,20 +28,14 @@ import com.cutedog.app.ui.creamCard
 import java.time.LocalTime
 import kotlin.math.sin
 
-private val menus = listOf(
-    ChoiceGroup("早餐", listOf("豆浆油条", "鲜肉小馄饨", "鸡蛋三明治", "小笼包")),
-    ChoiceGroup("正餐", listOf("番茄牛腩饭", "菌菇鸡汤面", "麻辣香锅", "寿司", "水饺")),
-    ChoiceGroup("夜宵", listOf("烤串", "皮蛋瘦肉粥", "小龙虾", "关东煮"))
-)
-
 @Composable
-internal fun FoodPage() {
+internal fun FoodPage(voice: VoiceAction? = null) {
     val selected = when (LocalTime.now().hour) {
         in 5..10 -> "早餐"
         in 11..20 -> "正餐"
         else -> "夜宵"
     }
-    ChoicePage(food = true, examples = ChoiceBook(menus, selected))
+    ChoicePage(food = true, examples = ChoiceBook(mealIdeas, selected), voice = voice as? ChoiceVoice)
 }
 
 @Composable
@@ -47,15 +44,20 @@ internal fun FoodPanel(group: ChoiceGroup, pick: () -> Unit) {
     val result = group.draws.lastOrNull()
     val count = group.items.size
     val bounce = remember { Animatable(1f) }
-    var turn by remember { mutableIntStateOf(0) }
-    LaunchedEffect(turn) {
-        if (turn > 0) {
-            bounce.snapTo(0f)
-            bounce.animateTo(1f, tween(590))
-        }
+    val progress by animateFloatAsState(group.draws.size.toFloat() / count.coerceAtLeast(1),
+        tween(400), label = "菜单轮次")
+    LaunchedEffect(result) {
+        bounce.snapTo(if (result == null) .7f else 0f)
+        bounce.animateTo(1f, tween(if (result == null) 450 else 640))
     }
-    Column(Modifier.fillMaxWidth().creamCard()
-        .background(Brush.linearGradient(listOf(c.surface, c.tertiaryContainer)))
+    Column(Modifier.fillMaxWidth().creamCard(26.dp)
+        .background(Brush.linearGradient(listOf(c.surfaceBright, c.surfaceContainerLow, c.tertiaryContainer)))
+        .drawBehind {
+            val center = Offset(size.width - 68.dp.toPx(), 68.dp.toPx())
+            val radius = 92.dp.toPx()
+            drawCircle(Brush.radialGradient(listOf(Color(0x55F4A25D), Color.Transparent), center, radius), radius, center)
+            drawCircle(Color.White.copy(.34f), 55.dp.toPx(), center, style = Stroke(1.dp.toPx()))
+        }
         .padding(horizontal = 18.dp, vertical = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -67,6 +69,14 @@ internal fun FoodPanel(group: ChoiceGroup, pick: () -> Unit) {
                     Text(it ?: if (count == 0) "等你来加菜" else "让我挑一挑",
                         style = MaterialTheme.typography.titleLarge)
                 }
+                if (count > 1) {
+                    Text(if (result == null) "一轮里的菜不重样" else "本轮已抽 ${group.draws.size} / $count",
+                        color = c.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(c.outlineVariant)) {
+                        Box(Modifier.fillMaxWidth(progress).fillMaxHeight()
+                            .background(Brush.horizontalGradient(listOf(c.primary, c.tertiary))))
+                    }
+                }
             }
             Spacer(Modifier.width(12.dp))
             NoodleBowl { bounce.value }
@@ -74,7 +84,7 @@ internal fun FoodPanel(group: ChoiceGroup, pick: () -> Unit) {
         if (count > 0) {
             Spacer(Modifier.height(10.dp))
             Button(
-                onClick = { pick(); turn++ },
+                onClick = pick,
                 enabled = count > 1 || result == null,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).coffeeButton(),
                 shape = RoundedCornerShape(18.dp),
@@ -103,7 +113,10 @@ private fun NoodleBowl(progress: () -> Float) {
         val hop = sin(t * Math.PI).toFloat()
         fun p(x: Int, y: Int) = Offset(x*s,y*s)
         fun wh(x: Int, y: Int) = Size(x*s,y*s)
-        drawOval(cocoa.copy(.16f),p(10,80),wh(80,12))
+        drawOval(Brush.radialGradient(listOf(cocoa.copy(.28f), Color.Transparent), p(50,86), 38*s),
+            p(10,80),wh(80,12))
+        drawCircle(Brush.radialGradient(listOf(cream.copy(.95f), Color.Transparent), p(36,30), 46*s),
+            46*s, p(36,30))
         rotate(sin(t * Math.PI * 3).toFloat() * 12f * hop) {
             for (x in 26..50 step 12) {
                 val origin = 34*s - hop*7*s
@@ -116,8 +129,10 @@ private fun NoodleBowl(progress: () -> Float) {
             drawLine(cocoa,p(58,50),p(76,10),3*s,StrokeCap.Round)
             drawLine(cocoa,p(62,50),p(89,17),3*s,StrokeCap.Round)
             drawRoundRect(cocoa,p(36,73),wh(28,12),CornerRadius(4*s))
-            drawArc(Brush.linearGradient(listOf(Color(0xFFFFDC9D),Color(0xFFB55729)), p(16,48),p(72,80)),
+            drawArc(Brush.linearGradient(listOf(Color(0xFFFFE8C1),Color(0xFFF7B164),Color(0xFFB45628)), p(16,48),p(72,80)),
                 0f,180f,true,p(9,16),wh(82,66))
+            drawArc(cream.copy(.68f),5f,168f,false,p(12,19),wh(76,58),style = Stroke(1.2f*s))
+            drawOval(cream.copy(.6f),p(17,53),wh(11,4))
             drawOval(cream,p(9,36),wh(82,19))
             drawOval(Color(0xFFA3461F),p(13,39),wh(74,13))
             for (x in 35..66 step 6)

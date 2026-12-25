@@ -1,5 +1,7 @@
 package com.cutedog.app.life
 
+import com.cutedog.app.ui.CreamButton
+
 import android.Manifest
 import android.app.DatePickerDialog
 import android.content.Intent
@@ -7,27 +9,41 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.cutedog.app.ui.coffeeButton
+import com.cutedog.app.ui.CreamSwitch
+import com.cutedog.app.ui.creamCard
 import com.cutedog.app.ui.message
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -51,21 +67,61 @@ internal fun dateToday(): LocalDate {
 }
 
 @Composable
+internal fun DatePaper(
+    letter: Boolean, active: Boolean = false,
+    heading: @Composable ColumnScope.() -> Unit, actions: @Composable () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val dark = colors.surface.luminance() < .35f
+    val wash = if (letter) Color(0xFFEFB657) else Color(0xFFDD8776)
+    val edge = lerp(colors.surface, wash, if (dark) .15f else .23f)
+    val turn by animateFloatAsState(if (active) 30f else 0f,
+        spring(dampingRatio = .65f, stiffness = 180f), label = "花瓣轻转")
+    Column(Modifier.fillMaxWidth().creamCard(26.dp)
+        .background(Brush.linearGradient(listOf(colors.surfaceBright, colors.surface, edge)))
+        .drawWithCache {
+            val seal = Offset(size.width - 57.dp.toPx(), 57.dp.toPx())
+            val glow = Brush.radialGradient(listOf(wash.copy(alpha = .18f), Color.Transparent), seal, 110.dp.toPx())
+            val line = Stroke(1.dp.toPx())
+            onDrawBehind {
+                drawRect(glow)
+                drawCircle(wash.copy(alpha = .20f), 44.dp.toPx(), seal, style = line)
+                drawCircle(Color.White.copy(alpha = if (dark) .10f else .68f), 42.dp.toPx(), seal, style = line)
+            }
+        }.animateContentSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp), content = heading)
+            Box(Modifier.size(78.dp), contentAlignment = Alignment.Center) {
+                DateIllustration(letter, Modifier.graphicsLayer { rotationZ = turn })
+            }
+        }
+        actions()
+    }
+}
+
+@Composable
 internal fun DateButton(text: String, modifier: Modifier = Modifier, click: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Button(onClick = click, modifier = modifier.heightIn(min = 48.dp).coffeeButton(),
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) .965f else 1f, spring(.7f, 550f), label = "轻按")
+    Button(onClick = click, interactionSource = source, shape = RoundedCornerShape(18.dp),
+        modifier = modifier.heightIn(min = 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.coffeeButton(),
         colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = colors.onPrimary)) {
         Text(text)
     }
 }
 
 @Composable
-internal fun DayPicker(label: String, day: LocalDate, latest: LocalDate? = null, change: (LocalDate) -> Unit) {
+internal fun DayPicker(
+    label: String, day: LocalDate, latest: LocalDate? = null,
+    awaitingChoice: Boolean = false, change: (LocalDate) -> Unit
+) {
     val context = LocalContext.current
     var picking by rememberSaveable { mutableStateOf(false) }
-    OutlinedButton({ picking = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+    CreamButton({ picking = true }, Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(label, Modifier.weight(1f))
-        Text(day.format(dateLabel) + "  ›")
+        Text(if (awaitingChoice) "点选日期  ›" else day.format(dateLabel) + "  ›")
     }
     if (picking) {
         DisposableEffect(day, latest, context) {
@@ -99,7 +155,7 @@ internal fun DateReminderSwitch(label: String, detail: String, checked: Boolean,
                 Text(detail, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked, { enable ->
+            CreamSwitch(checked, { enable ->
                 if (!enable || allowed) update(enable)
                 else {
                     requested = true

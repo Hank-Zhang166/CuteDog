@@ -2,6 +2,12 @@ package com.cutedog.app.ui
 
 import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +55,7 @@ internal fun HomeScreen(
         onDispose { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val today = LocalDate.now()
+    val colors = MaterialTheme.colorScheme
     val todayTasks = reminders.filter { !it.completed && Instant.ofEpochMilli(it.dueAt).atZone(ZoneId.systemDefault()).toLocalDate() == today }.sortedBy { it.dueAt }
     Column(Modifier.fillMaxSize().testTag("home_screen").verticalScroll(rememberScrollState()).padding(horizontal = 18.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
@@ -72,9 +79,13 @@ internal fun HomeScreen(
             }
         }
         if (quote != null) {
-            LattePanel(quote.text, "一日一暖") {
+            LattePanel(quote.text, "一日一暖", Modifier.arrive(quote.id, 50)) {
+                val heart by animateFloatAsState(if (quote.favorite && !LocalQuietMotion.current) 1.08f else 1f,
+                    tween(220), label = "珍藏")
                 TextButton(onClick = onFavorite, modifier = Modifier.testTag("daily_favorite"),
-                    contentPadding = PaddingValues(horizontal = 3.dp)) { Text(if (quote.favorite) "♥ 已珍藏" else "♡ 珍藏") }
+                    contentPadding = PaddingValues(horizontal = 3.dp)) {
+                    Text(if (quote.favorite) "♥ 已珍藏" else "♡ 珍藏", Modifier.graphicsLayer { scaleX = heart; scaleY = heart })
+                }
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -86,12 +97,30 @@ internal fun HomeScreen(
         }
         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
             SectionTitle("今日小事 · ${todayTasks.size}", "全部事项", onTasks)
-            if (todayTasks.isEmpty()) EmptyNote("今天的留白，也很好。", "有想记住的事，就交给我。提醒会保存在这台设备上。")
+            if (todayTasks.isEmpty()) {
+                Row(Modifier.fillMaxWidth().creamCard(21.dp).clickable(onClickLabel = "新建备忘录", onClick = onAdd)
+                    .padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LifeObject(LifeSection.MEMO, 64.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("今天的留白，也很好。", style = MaterialTheme.typography.titleMedium)
+                        Text("点这里记下第一件小事", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                    MemoGlyph(MemoIcon.ADD, 22.dp, colors.primary)
+                }
+            }
             else todayTasks.take(4).forEach { item -> ReminderRow(item, { onEdit(item) }, { onComplete(item) }) }
         }
-        SoftCard(Modifier.fillMaxWidth().testTag("growth_card")) {
-            Text("我们的日常", style = MaterialTheme.typography.titleMedium)
-            Text("相伴第 ${growthSnapshot.daysTogether.toLong() + 1} 天", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
+        Column(Modifier.fillMaxWidth().testTag("growth_card").creamCard(24.dp)
+            .background(Brush.linearGradient(listOf(colors.primaryContainer, colors.surface.copy(alpha = .18f))))
+            .padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                PawMark(Modifier.size(46.dp))
+                Column {
+                    Text("我们的日常", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                    Text("相伴第 ${growthSnapshot.daysTogether.toLong() + 1} 天", style = MaterialTheme.typography.titleLarge, color = colors.primary)
+                }
+            }
             Text("${growthSnapshot.interactions} 次温柔互动", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.testTag("growth_interactions").semantics { contentDescription = "互动纪念，${growthSnapshot.interactions} 次互动"; liveRegion = LiveRegionMode.Polite })
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 growthSnapshot.milestones.forEach { milestone ->

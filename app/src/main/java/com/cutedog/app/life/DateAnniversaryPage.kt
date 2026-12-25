@@ -1,5 +1,10 @@
 package com.cutedog.app.life
 
+import com.cutedog.app.ui.CreamChip
+
+import com.cutedog.app.ui.CreamField
+
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,65 +18,135 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cutedog.app.pet.PetSettings
-import com.cutedog.app.ui.SoftCard
 import com.cutedog.app.ui.creamCard
 import java.time.LocalDate
 
+private data class DateTemplate(val kind: DateKind, val title: String, val letter: String)
+
+private val templates = listOf(
+    DateTemplate(DateKind.COUPLE, "在一起的第一天", "从那天起，每次遇到好玩的事，我都想先讲给你听。"),
+    DateTemplate(DateKind.BIRTHDAY, "生日快乐", "新的一岁，祝你睡得香、有空发呆，还有很多人陪你吃蛋糕。"),
+    DateTemplate(DateKind.ANNIVERSARY, "初次见面", "如果能回到初见那天，我会早点走过去，和你打个招呼。"),
+    DateTemplate(DateKind.ANNIVERSARY, "第一次旅行", "翻翻那次旅行的照片吧。下次也一起去看没见过的风景。"),
+    DateTemplate(DateKind.ANNIVERSARY, "毕业纪念日", "那年拍完毕业照的我们，一定很想听听今天的故事。"),
+    DateTemplate(DateKind.ANNIVERSARY, "毛孩子到家", "小小的爪印一路踩进了家里，还在心里占了个窝。")
+)
+
 @Composable
-internal fun AnniversaryPage() {
+internal fun AnniversaryPage(voice: VoiceAction? = null) {
     val context = LocalContext.current
     val dogName = remember { PetSettings(context).name }
     val book = remember { DateBook(context) }
     val today = dateToday()
     var dates by remember { mutableStateOf(book.marks) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    var review by rememberSaveable { mutableStateOf(voice as? AnniversaryVoice) }
+    var templateIndex by rememberSaveable { mutableIntStateOf(-1) }
+    var showTemplates by rememberSaveable { mutableStateOf(false) }
+    val template = templates.getOrNull(templateIndex)
     val sorted = remember(dates, today) { dates.sortedBy { it.next(today) } }
     val colors = MaterialTheme.colorScheme
+
+    fun close() {
+        templateIndex = -1
+        review = null
+        editing = null
+    }
 
     fun replace(mark: DateMark, remove: Boolean = false) {
         val rest = dates.filterNot { it.id == mark.id }
         dates = if (remove) rest else rest + mark
         book.marks = dates
-        editing = null
+        showTemplates = false
+        close()
     }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 8.dp, 18.dp, 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             if (dates.isEmpty()) {
-                SoftCard(Modifier.fillMaxWidth()) {
-                    DateIllustration(letter = true, modifier = Modifier.align(Alignment.CenterHorizontally))
-                    Text("把重要的日子交给$dogName", style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.align(Alignment.CenterHorizontally))
-                    Text("记下在一起的第一天、生日或每年的纪念日。还可以写一封信，让${dogName}在那天捎给她。",
+                DatePaper(letter = true, heading = {
+                    Text("今天  ·  " + today.format(dayLabel), style = MaterialTheme.typography.labelLarge,
+                        color = colors.secondary)
+                    Text("把重要的日子交给$dogName", style = MaterialTheme.typography.titleLarge)
+                    Text("写一封信，等生日或纪念日那天打开。",
                         style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                }) {
                     DateButton("＋ 记一个日子", Modifier.fillMaxWidth()) { editing = "" }
                 }
             } else {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("共 ${dates.size} 个日子", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                         color = colors.onSurfaceVariant)
+                    TextButton({ showTemplates = !showTemplates }) {
+                        Text(if (showTemplates) "收起模板" else "用模板")
+                    }
                     DateButton("＋ 新建") { editing = "" }
                 }
             }
+            AnimatedVisibility(dates.isEmpty() || showTemplates) {
+                TemplateShelf { templateIndex = it }
+            }
         }
         items(sorted, key = { it.id }) { mark ->
-            DateCard(mark, today, dogName) { editing = mark.id }
+            Box(Modifier.animateItem()) { DateCard(mark, today, dogName) { editing = mark.id } }
         }
         if (dates.isNotEmpty()) item {
             Text("仅保存在本机，点卡片可修改或删除。", style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
         }
     }
-    editing?.let { id ->
-        AnniversaryEditor(dates.firstOrNull { it.id == id }, today, dogName,
-            { editing = null }, { replace(it) }, { replace(it, remove = true) })
+    if (editing != null || review != null || template != null) {
+        val original = if (review == null) dates.firstOrNull { it.id == editing } else
+            dates.firstOrNull { it.date == review?.day && it.title == review?.title && it.kind == review?.kind }
+        AnniversaryEditor(original, today, dogName, review, template,
+            ::close, { replace(it) }, { replace(it, remove = true) })
+    }
+}
+
+@Composable
+private fun TemplateShelf(pick: (Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("从模板开始", style = MaterialTheme.typography.titleLarge)
+        Text("点一张卡片，选好日期再保存。寄语可以改写。", color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
+        BoxWithConstraints {
+            val columns = when {
+                maxWidth >= 520.dp -> 3
+                maxWidth >= 268.dp -> 2
+                else -> 1
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                templates.indices.chunked(columns).forEach { row ->
+                    Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (i in row) {
+                            val template = templates[i]
+                            Column(Modifier.weight(1f).fillMaxHeight().creamCard(18.dp)
+                                .clickable(onClickLabel = "使用模板") { pick(i) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(template.kind.label, Modifier.weight(1f),
+                                        style = MaterialTheme.typography.labelMedium, color = colors.secondary)
+                                    DateIllustration(letter = i % 2 == 0, modifier = Modifier.size(28.dp))
+                                }
+                                Text(template.title, style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -87,9 +162,11 @@ private fun DateCard(mark: DateMark, today: LocalDate, dogName: String, edit: ()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             // Two-tone paper calendar, anchored to the upcoming occurrence.
-            Column(Modifier.width(65.dp).background(colors.surfaceVariant, RoundedCornerShape(14.dp)),
+            Column(Modifier.width(65.dp).shadow(4.dp, RoundedCornerShape(14.dp), spotColor = colors.primary)
+                .background(Brush.verticalGradient(listOf(colors.surfaceBright, colors.surfaceVariant))),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.fillMaxWidth().background(colors.primary, RoundedCornerShape(14.dp, 14.dp, 0.dp, 0.dp))
+                Box(Modifier.fillMaxWidth().background(Brush.verticalGradient(
+                    listOf(lerp(colors.primary, Color.White, .16f), colors.primary)))
                     .padding(vertical = 4.dp), contentAlignment = Alignment.Center) {
                     Text("${next.monthValue} 月", color = colors.onPrimary, style = MaterialTheme.typography.labelMedium)
                 }
@@ -138,27 +215,43 @@ private fun DateCard(mark: DateMark, today: LocalDate, dogName: String, edit: ()
 
 @Composable
 private fun AnniversaryEditor(
-    original: DateMark?, today: LocalDate, dogName: String, close: () -> Unit,
+    original: DateMark?, today: LocalDate, dogName: String, review: AnniversaryVoice?,
+    template: DateTemplate?, close: () -> Unit,
     save: (DateMark) -> Unit, delete: (DateMark) -> Unit
 ) {
-    val mark = remember { original ?: DateMark(today) }
+    val mark = remember {
+        original ?: review?.let { DateMark(it.day ?: today, it.kind, it.title) }
+            ?: template?.let { DateMark(today, it.kind, it.title, it.letter) } ?: DateMark(today)
+    }
     var name by rememberSaveable { mutableStateOf(mark.title) }
     var kind by rememberSaveable { mutableStateOf(mark.kind) }
     var day by rememberSaveable { mutableStateOf(mark.date) }
     var letter by rememberSaveable { mutableStateOf(mark.letter) }
     var remind by rememberSaveable { mutableStateOf(mark.remind) }
+    var needsDate by rememberSaveable { mutableStateOf(template != null || (review != null && review.day == null)) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    DateSheet(if (original == null) "记一个日子" else "编辑日子", close,
+    val heading = when {
+        review != null -> "确认纪念日"
+        template != null -> "用模板记一个日子"
+        original == null -> "记一个日子"
+        else -> "编辑日子"
+    }
+    DateSheet(heading, close,
         {
             if (name.isBlank()) error = "给这个日子起个名字吧"
+            else if (needsDate) error = "请选择日期"
             else save(mark.copy(date = day, title = name.trim(), kind = kind, letter = letter.trim(), remind = remind))
-        }, original?.let { { delete(it) } }, error) {
+        }, original?.takeIf { review == null }?.let { { delete(it) } },
+        error ?: if (needsDate && review != null) "没听清完整日期，请点选日期" else null) {
+        if (review != null && original != null) {
+            Text("这个日子已记录，保存会更新原来的记录。", style = MaterialTheme.typography.bodyMedium)
+        }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DateKind.entries.forEach { type ->
-                FilterChip(kind == type, { kind = type }, { Text(type.label) })
+                CreamChip(kind == type, { kind = type }, { Text(type.label) })
             }
         }
-        OutlinedTextField(name, { name = it.take(40); error = null }, Modifier.fillMaxWidth(), singleLine = true,
+        CreamField(name, { name = it.take(40); error = null }, Modifier.fillMaxWidth(), singleLine = true,
             label = { Text("名称") }, placeholder = {
                 Text(when (kind) {
                     DateKind.COUPLE -> "我们在一起了"
@@ -166,10 +259,10 @@ private fun AnniversaryEditor(
                     DateKind.ANNIVERSARY -> "第一次旅行"
                 })
             })
-        DayPicker("日期", day) { day = it }
-        if (day.monthValue == 2 && day.dayOfMonth == 29)
+        DayPicker("日期", day, awaitingChoice = needsDate) { day = it; needsDate = false; error = null }
+        if (!needsDate && day.monthValue == 2 && day.dayOfMonth == 29)
             Text("平年在 2 月 28 日庆祝。", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(letter, { letter = it.take(600) }, Modifier.fillMaxWidth(),
+        CreamField(letter, { letter = it.take(600) }, Modifier.fillMaxWidth(),
             label = { Text("让${dogName}捎句话（选填）") }, minLines = 2, maxLines = 5,
             placeholder = { Text("写给那天的她…") })
         DateReminderSwitch("每年当天提醒", "上午 9 点左右提醒，信的内容只在这里显示。", remind) { remind = it }

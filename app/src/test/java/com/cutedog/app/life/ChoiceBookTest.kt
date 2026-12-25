@@ -58,4 +58,41 @@ class ChoiceBookTest {
         assertEquals("小笼包", renamed.edit(null, "小笼包").draw().draws.last())
         assertEquals(ChoiceGroup("早餐"), renamed.edit("煎饼果子", null).draw())
     }
+
+    @Test fun curatedChoicesAreDistinctAndFitTheEditors() {
+        val meals = mealIdeas.flatMap { it.items }
+        assertEquals(144, meals.distinct().size)
+        assertEquals(listOf(42, 60, 42), mealIdeas.map { it.items.size })
+        assertEquals(12, packingIdeas.groups.size)
+        listOf(ChoiceBook(mealIdeas), packingIdeas).forEach { book ->
+            assertTrue(book.suggestions(book).isEmpty())
+            assertEquals(book, ChoiceBook.decode(book.encode()))
+            assertTrue(book.groups.all { it.name.length <= 12 && it.items.all { value -> value.length <= 36 } })
+        }
+    }
+
+    @Test fun samplesAreOptInAndNeverReplacePreviousEditsMarksOrMealHistory() {
+        val existing = ChoiceBook(listOf(work.toggle("手机"), trip.edit("充电器", null)), "旅行")
+        val options = existing.suggestions(packingIdeas)
+        assertFalse("手机" in options.single { it.name == "旅行" }.items)
+        assertTrue("充电器" in options.single { it.name == "旅行" }.items)
+        val next = existing.include("旅行", listOf("耳机", "耳机")).include("露营", listOf("帐篷"))
+        assertEquals("旅行", next.selected)
+        assertEquals(listOf("手机", "耳机"), next.current!!.items)
+        assertEquals(work.toggle("手机"), next.groups.first())
+        assertEquals(next, next.include("旅行", listOf("耳机", "手机")))
+        assertEquals(listOf("手机"), existing.current!!.items)
+        val drawn = ChoiceBook(listOf(menu.draw()))
+        assertEquals(drawn.current!!.draws, drawn.include("正餐", listOf("麻辣香锅")).current!!.draws)
+        assertEquals("露营", ChoiceBook(emptyList()).include("露营", listOf("帐篷")).selected)
+    }
+
+    @Test fun finderReportsAllMatchingGroupsAndExactRowTargets() {
+        val bags = ChoiceBook(listOf(work, trip))
+        assertEquals(listOf(ChoiceHit("上班"), ChoiceHit("旅行")), bags.find(" "))
+        assertEquals(listOf(ChoiceHit("旅行")), bags.find("旅"))
+        assertEquals(listOf(ChoiceHit("上班", "手机"), ChoiceHit("旅行", "手机")), bags.find("手机"))
+        assertTrue(bags.find("不存在").isEmpty())
+        assertTrue(ChoiceHit("正餐", "番茄牛腩饭") in ChoiceBook(mealIdeas).find(" 牛腩 "))
+    }
 }

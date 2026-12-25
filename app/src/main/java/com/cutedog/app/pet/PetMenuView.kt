@@ -1,9 +1,18 @@
 package com.cutedog.app.pet
 
+import android.animation.ObjectAnimator
+import android.animation.StateListAnimator
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -16,6 +25,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import com.cutedog.app.R
 import com.cutedog.app.voice.OverlayVoiceController
@@ -33,6 +43,12 @@ internal class PetMenuView(
     private val stop = Button(context)
     private val actions = mutableListOf<Button>()
     private var holding = false
+    private val pulse = ValueAnimator.ofFloat(0f, 1f).apply {
+        duration = 720L
+        repeatMode = ValueAnimator.REVERSE
+        repeatCount = ValueAnimator.INFINITE
+        addUpdateListener { mic.invalidate() }
+    }
     private val voice = OverlayVoiceController(context, onStatus = { status.text = it },
         voiceReady = voiceReady, onTurnEnd = {
             holding = false
@@ -123,6 +139,7 @@ internal class PetMenuView(
     }
 
     override fun onDetachedFromWindow() {
+        pulse.cancel()
         voice.close()
         super.onDetachedFromWindow()
     }
@@ -133,6 +150,7 @@ internal class PetMenuView(
         holding = voice.start()
         if (holding) {
             mic.isPressed = true
+            if (ValueAnimator.areAnimatorsEnabled()) pulse.start()
             mic.text = "松手发送"
             mic.contentDescription = "结束并发送录音"
         }
@@ -152,6 +170,7 @@ internal class PetMenuView(
     }
 
     private fun resetMic() {
+        pulse.cancel()
         mic.isPressed = false
         mic.text = "按住说话"
         mic.contentDescription = "麦克风，按住说话，松手发送，滑出取消"
@@ -164,7 +183,10 @@ internal class PetMenuView(
 
     private fun applyTheme(config: Configuration) {
         val colors = PetWindowColors.forConfig(config)
-        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, colors.surface).apply {
+        background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(
+            colors.surface.first(), colors.surface.last(),
+            ColorUtils.blendARGB(colors.surface.last(), colors.caramel, .09f)
+        )).apply {
             cornerRadius = dp(22).toFloat()
             setStroke(dp(1), colors.highlight)
         }
@@ -173,16 +195,85 @@ internal class PetMenuView(
         status.setTextColor(colors.muted)
         styleAction(mic, colors, primary = true)
         styleAction(stop, colors)
-        actions.forEach { styleAction(it, colors) }
+        actions.forEachIndexed { index, button ->
+            styleAction(button, colors, action = PetInteractionMenu.actions[index].intent)
+        }
     }
 
-    private fun styleAction(button: Button, colors: PetWindowColors, primary: Boolean = false) {
-        val shape = GradientDrawable(
+    private fun styleAction(
+        button: Button, colors: PetWindowColors, primary: Boolean = false, action: String? = null,
+    ) {
+        val density = resources.displayMetrics.density
+        val glyph = action?.let(::menuGlyph)
+        val palette = colors
+        // Artwork stays in the button background. It cannot resize a row, intercept input or
+        // introduce a second accessibility target. Larger fonts and narrow side panels take priority.
+        val shape = object : GradientDrawable(
             if (primary) GradientDrawable.Orientation.TL_BR else GradientDrawable.Orientation.TOP_BOTTOM,
             if (primary) colors.primary else colors.action
-        ).apply {
+        ) {
+            private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            private var glaze: Shader? = null
+
+            override fun onBoundsChange(bounds: Rect) {
+                super.onBoundsChange(bounds)
+                if (!bounds.isEmpty) glaze = LinearGradient(0f, 0f, 0f, bounds.height().toFloat(),
+                    intArrayOf(if (primary) 0x55FFFFFF else palette.highlight, Color.TRANSPARENT, palette.rim),
+                    null, Shader.TileMode.CLAMP)
+            }
+
+            override fun draw(canvas: Canvas) {
+                super.draw(canvas)
+                val width = bounds.width() / density
+                val height = bounds.height() / density
+                val save = canvas.save()
+                canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+                pen.style = Paint.Style.STROKE
+                pen.strokeWidth = density
+                pen.shader = glaze
+                val edge = 1.4f * density
+                val radius = cornerRadius - edge
+                canvas.drawRoundRect(edge, edge, bounds.width() - edge, bounds.height() - edge, radius, radius, pen)
+                pen.shader = null
+                canvas.scale(density, density)
+                val labelSpace = (width - button.paint.measureText(button.text.toString()) / density) / 2f
+                if (button.lineCount == 1 && labelSpace >= 31f) {
+                    if (primary) {
+                        if (labelSpace >= 44f && holding) {
+                            val x = if (button.layoutDirection == View.LAYOUT_DIRECTION_RTL) 23f else width - 23f
+                            pen.style = Paint.Style.FILL
+                            pen.color = ColorUtils.setAlphaComponent(palette.onPrimary, 54)
+                            canvas.drawCircle(x, height / 2, 7f + pulse.animatedFraction * 4f, pen)
+                            pen.color = palette.onPrimary
+                            canvas.drawCircle(x, height / 2, 4f, pen)
+                        }
+                    } else {
+                        val start = if (button.layoutDirection == View.LAYOUT_DIRECTION_RTL) width - 18f else 18f
+                        canvas.translate(start, height / 2)
+                        pen.style = Paint.Style.FILL
+                        pen.color = ColorUtils.setAlphaComponent(palette.caramel, if (button.isPressed) 72 else 28)
+                        canvas.drawCircle(0f, 0f, 11f, pen)
+                        pen.color = palette.accent
+                        if (glyph == null) {
+                            canvas.drawRoundRect(-4f, -4f, 4f, 4f, 1.5f, 1.5f, pen)
+                        } else {
+                            val scale = if (button.isPressed) .63f else .74f
+                            canvas.scale(scale, scale)
+                            canvas.translate(-12f, -12f)
+                            pen.style = Paint.Style.STROKE
+                            pen.strokeWidth = 2f
+                            canvas.drawPath(glyph, pen)
+                        }
+                    }
+                }
+                canvas.restoreToCount(save)
+            }
+        }.apply {
             cornerRadius = dp(if (primary) 17 else 15).toFloat()
-            setStroke(dp(1), if (primary) colors.rim else colors.highlight)
+            setStroke(dp(1), if (primary) palette.rim else palette.highlight)
         }
         val ripple = if (primary) colors.primaryRipple else colors.ripple
         button.backgroundTintList = null
@@ -192,6 +283,12 @@ internal class PetMenuView(
         button.minHeight = dp(48)
         button.isAllCaps = false
         button.setPadding(dp(10), dp(4), dp(10), dp(4))
+        button.elevation = density * (if (primary) 3f else 1.7f)
+        button.stateListAnimator = StateListAnimator().apply {
+            addState(intArrayOf(android.R.attr.state_pressed),
+                ObjectAnimator.ofFloat(button, View.TRANSLATION_Z, -density).setDuration(75L))
+            addState(intArrayOf(), ObjectAnimator.ofFloat(button, View.TRANSLATION_Z, 0f).setDuration(170L))
+        }
         if (primary) button.compoundDrawableTintList = ColorStateList.valueOf(colors.onPrimary)
         if (Build.VERSION.SDK_INT >= 28) {
             button.outlineAmbientShadowColor = colors.buttonShadow
@@ -229,5 +326,118 @@ internal class PetMenuView(
             else -> (dog.centerY() - height / 2).coerceIn(area.top, area.bottom - height)
         }
         return Rect(left, top, left + width, top + height)
+    }
+}
+
+/** Small single-stroke illustrations on a 24-unit grid. Paths are built once per theme. */
+private fun menuGlyph(action: String) = Path().apply {
+    fun ring(x: Int, y: Int, r: Float) = addCircle(x.toFloat(), y.toFloat(), r, Path.Direction.CW)
+    fun line(x: Int, y: Int, endX: Int, endY: Int) {
+        moveTo(x.toFloat(), y.toFloat())
+        lineTo(endX.toFloat(), endY.toFloat())
+    }
+    fun heart() {
+        moveTo(12f, 20f)
+        cubicTo(10f, 18f, 3f, 14f, 3f, 9f)
+        cubicTo(3f, 4f, 9f, 2f, 12f, 7f)
+        cubicTo(15f, 2f, 21f, 4f, 21f, 9f)
+        cubicTo(21f, 14f, 14f, 18f, 12f, 20f)
+    }
+    fun paw() {
+        addOval(6f, 11f, 18f, 21f, Path.Direction.CW)
+        ring(4, 10, 1.6f)
+        ring(9, 5, 1.6f)
+        ring(15, 5, 1.6f)
+        ring(20, 10, 1.6f)
+    }
+    when (action) {
+        "ball" -> {
+            ring(12, 12, 9f)
+            moveTo(8f, 4f); quadTo(18f, 7f, 20f, 16f)
+            moveTo(4f, 8f); quadTo(6f, 17f, 16f, 20f)
+        }
+        "treat" -> {
+            line(3, 11, 21, 11)
+            cubicTo(20f, 23f, 4f, 23f, 3f, 11f)
+            moveTo(5f, 10f); quadTo(6f, 6f, 9f, 7f)
+            quadTo(12f, 1f, 15f, 7f); quadTo(19f, 6f, 19f, 10f)
+        }
+        "pet" -> paw()
+        PetInteractionMenu.CHAT -> {
+            moveTo(6f, 17f); cubicTo(-2f, 9f, 6f, 2f, 13f, 4f)
+            cubicTo(26f, 5f, 23f, 20f, 11f, 18f)
+            lineTo(5f, 21f); close()
+            line(8, 11, 9, 11); line(12, 11, 16, 11)
+        }
+        "call" -> {
+            line(3, 9, 8, 9); lineTo(16f, 4f); lineTo(16f, 20f)
+            lineTo(8f, 15f); lineTo(3f, 15f); close()
+            moveTo(20f, 9f); quadTo(23f, 12f, 20f, 15f)
+        }
+        "sleep" -> {
+            moveTo(11f, 3f); cubicTo(0f, 4f, 1f, 21f, 13f, 21f)
+            quadTo(19f, 21f, 21f, 14f); cubicTo(14f, 18f, 8f, 10f, 11f, 3f)
+            line(18, 4, 18, 9); line(15, 7, 21, 7)
+        }
+        "cuddle" -> heart()
+        "wave" -> {
+            moveTo(3f, 9f); quadTo(5f, 5f, 8f, 4f)
+            moveTo(16f, 20f); quadTo(20f, 18f, 21f, 14f)
+            moveTo(5f, 13f); cubicTo(8f, 21f, 18f, 19f, 17f, 10f)
+            lineTo(16f, 5f); line(12, 5, 13, 10); line(9, 8, 10, 12)
+        }
+        "jump" -> {
+            line(5, 11, 12, 4); lineTo(19f, 11f); line(12, 5, 12, 16)
+            moveTo(5f, 19f); quadTo(12f, 22f, 19f, 19f)
+        }
+        "follow" -> {
+            addOval(4f, 10f, 10f, 18f, Path.Direction.CW)
+            addOval(14f, 3f, 20f, 11f, Path.Direction.CW)
+            line(6, 21, 9, 21); line(15, 14, 18, 14)
+        }
+        "nose" -> {
+            moveTo(12f, 15f); cubicTo(0f, 6f, 6f, 6f, 12f, 6f)
+            cubicTo(18f, 6f, 24f, 6f, 12f, 15f)
+            moveTo(4f, 16f); quadTo(9f, 21f, 12f, 15f); quadTo(15f, 21f, 20f, 16f)
+        }
+        "body" -> {
+            moveTo(12f, 12f); cubicTo(12f, 6f, 21f, 11f, 15f, 16f)
+            cubicTo(8f, 21f, 1f, 8f, 10f, 5f)
+            cubicTo(22f, 1f, 26f, 20f, 11f, 21f)
+        }
+        "seek" -> { ring(10, 10, 7f); line(15, 15, 21, 21) }
+        "trot" -> {
+            line(3, 6, 14, 6); line(7, 12, 20, 12); line(3, 18, 14, 18)
+            line(16, 8, 20, 12); lineTo(16f, 16f)
+        }
+        "request_pet" -> {
+            moveTo(12f, 2f); quadTo(13f, 11f, 22f, 12f); quadTo(13f, 13f, 12f, 22f)
+            quadTo(11f, 13f, 2f, 12f); quadTo(11f, 11f, 12f, 2f)
+        }
+        "calm" -> {
+            moveTo(5f, 18f); cubicTo(2f, 9f, 10f, 6f, 20f, 4f)
+            cubicTo(20f, 16f, 15f, 23f, 5f, 18f); line(3, 21, 14, 11)
+        }
+        "excited" -> {
+            line(14, 2, 5, 14); lineTo(11f, 14f); lineTo(10f, 22f)
+            lineTo(19f, 10f); lineTo(13f, 10f); close()
+        }
+        "sleepy" -> {
+            line(3, 10, 12, 10); lineTo(3f, 20f); lineTo(12f, 20f)
+            line(14, 4, 21, 4); lineTo(14f, 12f); lineTo(21f, 12f)
+        }
+        "curious" -> {
+            moveTo(6f, 8f); cubicTo(7f, 0f, 22f, 2f, 17f, 10f)
+            quadTo(12f, 12f, 12f, 15f); ring(12, 20, .6f)
+        }
+        else -> {
+            ring(12, 12, 9f)
+            line(9, 9, 9, 10); line(15, 9, 15, 10)
+            when (action) {
+                "startled" -> ring(12, 15, 2f)
+                "shy" -> { line(6, 13, 7, 13); line(17, 13, 18, 13); line(11, 16, 13, 16) }
+                else -> { moveTo(8f, 14f); quadTo(12f, 19f, 16f, 14f) }
+            }
+        }
     }
 }

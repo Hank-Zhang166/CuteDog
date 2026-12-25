@@ -75,6 +75,16 @@ class ChatPrivacyPersistenceTest {
         assertTrue(reopened.messages().isEmpty())
     }
 
+    @Test fun voiceCommandsAreLocalAndCannotBeRetriedAsChat() {
+        val command = repository.addVoiceCommand("记录今天经期开始")
+        assertEquals(command, repository.messages().single())
+        assertTrue(command.voice && command.localCommand)
+        assertFalse(repository.canReplyTo(command.id))
+        assertNull(repository.saveReply(command.id, "不能追加回复"))
+        repository.deleteMessage(command.id)
+        assertTrue(repository.messages().isEmpty())
+    }
+
     @Test fun upgradePreservesOldConversationAndStoresOnlyOneReplyPerVoiceTurn() {
         val name = "legacy-voice-instrumentation-fixture.db"
         context.deleteDatabase(name)

@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import com.cutedog.app.BuildConfig
 import com.cutedog.app.PetChatActivity
 import com.cutedog.app.chat.*
+import com.cutedog.app.life.VoiceReview
 import com.cutedog.app.pet.PetEvents
 import com.cutedog.app.ui.ReplyTyping
 import com.cutedog.app.voice.doubao.DoubaoRealtimeClient
@@ -97,6 +98,7 @@ internal class VoiceConversation(
     internal suspend fun processTranscript(text: String) {
         currentCoroutineContext().ensureActive()
         if (text.isBlank()) { onStatus("没听清呢，再按住麦克风说一次吧。"); return }
+        if (VoiceReview.route(activity, text, onStatus)) return
         if (onTranscript != null) onTranscript.invoke(text) else converse(text)
     }
 

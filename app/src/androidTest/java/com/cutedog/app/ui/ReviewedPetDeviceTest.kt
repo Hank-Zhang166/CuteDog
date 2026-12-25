@@ -609,6 +609,26 @@ class ReviewedPetDeviceTest {
                     } finally { baseline.recycle() }
                     tapOutsideMenu()
                     await("Outside tap did not close menu after voice reply", 5000) { namedMenuWindow() == null }
+                    voice.demoCommand = true
+                    val before = repo.list()
+                    touchDog(true)
+                    awaitMenuInput()
+                    val mic = menuBounds("按住说话")
+                    val pressed = SystemClock.uptimeMillis()
+                    val startFrames = voice.frames.get()
+                    sendTouch(MotionEvent.ACTION_DOWN, pressed, mic.exactCenterX(), mic.exactCenterY(), false)
+                    try {
+                        await("Microphone did not restart", 8000) { voice.frames.get() >= startFrames + 8 }
+                        assertEquals(launcher, foregroundActivity())
+                    } finally {
+                        sendTouch(MotionEvent.ACTION_UP, pressed, mic.exactCenterX(), mic.exactCenterY(), false)
+                    }
+                    await("Voice command did not open the memo review", 10000) {
+                        label("确认语音备忘录") != null && namedMenuWindow() == null &&
+                            namedMenuWindow(OUTSIDE_TOUCH_WINDOW) == null
+                    }
+                    assertTrue(voice.hasOneCommand())
+                    assertEquals(before, repo.list())
                     return@use
                 }
                 if (scene == InteractionScene.DESKTOP_GESTURES) {

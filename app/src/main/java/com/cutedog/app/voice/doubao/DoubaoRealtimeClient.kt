@@ -34,6 +34,7 @@ internal class DoubaoRealtimeClient(
         instructions: String,
         history: List<DoubaoHistory>,
         audio: ReceiveChannel<ByteArray>,
+        consumeTranscript: suspend (String) -> Boolean = { false },
         onEvent: suspend (DoubaoEvent) -> Unit,
     ) = coroutineScope {
         require(voiceKey.isNotBlank()) { "请先填写豆包实时语音密钥。" }
@@ -68,7 +69,7 @@ internal class DoubaoRealtimeClient(
                 socket.sendEvent(DoubaoRealtimeProtocol.event("input_audio_mute.commit"))
                 incoming.send(Incoming.Release)
             }
-            val turn = ReleasedTurn(onEvent)
+            val turn = ReleasedTurn(consumeTranscript, onEvent)
             // The first timeout also guards a lost release gesture. While speaking, capture lasts up to 30 seconds.
             val released = withTimeoutOrNull(45_000) {
                 while (true) {
@@ -90,7 +91,8 @@ internal class DoubaoRealtimeClient(
             }
             if (finished != true) throw IOException("等待小狗回复超时，请稍后再试。")
             sending.join()
-            successful = true
+            // A local command needs no model reply. Cancel any audio still being generated.
+            successful = !turn.consumed
         } finally {
             sending?.cancel()
             var acknowledged = false
@@ -199,7 +201,10 @@ internal class DoubaoRealtimeClient(
 }
 
 /** The cloud can auto-end on a pause. Hold resulting text and PCM until the user releases. */
-private class ReleasedTurn(private val emit: suspend (DoubaoEvent) -> Unit) {
+private class ReleasedTurn(
+    private val consumeTranscript: suspend (String) -> Boolean,
+    private val emit: suspend (DoubaoEvent) -> Unit,
+) {
     private val transcript = StringBuilder()
     private val previousTranscript = StringBuilder()
     private val reply = StringBuilder()
@@ -211,7 +216,11 @@ private class ReleasedTurn(private val emit: suspend (DoubaoEvent) -> Unit) {
     private var audioDone = false
     private var done = false
     private var released = false
+    private var forwarding = false
+    var consumed = false
+        private set
     val finished: Boolean get() {
+        if (consumed) return true
         if (!done) return false
         if (transcriptFailed || (transcriptFinal && transcript.isBlank()))
             throw IOException("没听清呢，再按住麦克风说一次吧。")
@@ -224,9 +233,6 @@ private class ReleasedTurn(private val emit: suspend (DoubaoEvent) -> Unit) {
     suspend fun release() {
         released = true
         emitTranscript()
-        emitReply()
-        for (chunk in audio) emit(DoubaoEvent.Audio(chunk))
-        audio.clear()
     }
 
     suspend fun accept(event: ServerEvent) {
@@ -252,12 +258,12 @@ private class ReleasedTurn(private val emit: suspend (DoubaoEvent) -> Unit) {
                 if (event.final && event.text.isNotBlank()) reply.clear()
                 reply.append(event.text)
                 replyFinal = event.final || replyFinal
-                if (released) emitReply()
+                if (forwarding) emitReply()
             }
             is ServerEvent.Audio -> if (event.bytes.isNotEmpty()) {
                 audioBytes += event.bytes.size
                 if (audioBytes > 90 * 24_000 * 2) throw IOException("小狗的语音回复过长。")
-                if (released) emit(DoubaoEvent.Audio(event.bytes)) else audio.add(event.bytes)
+                if (forwarding) emit(DoubaoEvent.Audio(event.bytes)) else audio.add(event.bytes)
             }
             ServerEvent.AudioDone -> audioDone = true
             ServerEvent.Canceled -> if (released) throw IOException("这轮语音对话已结束，请重试。") else resetReply()
@@ -265,7 +271,7 @@ private class ReleasedTurn(private val emit: suspend (DoubaoEvent) -> Unit) {
                 done = true
                 if (!replyFinal) {
                     replyFinal = true
-                    if (released) emitReply()
+                    if (forwarding) emitReply()
                 }
             }
             ServerEvent.Closed -> throw IOException("豆包实时语音会话已断开。")
@@ -274,8 +280,22 @@ private class ReleasedTurn(private val emit: suspend (DoubaoEvent) -> Unit) {
     }
 
     private suspend fun emitTranscript() {
+        if (forwarding || consumed || transcriptFailed) return
         val text = (previousTranscript.toString() + transcript).trim()
-        if (text.isNotBlank()) emit(DoubaoEvent.Transcript(text, transcriptFinal))
+        if (text.isBlank()) return
+        // Audio/text packets can precede the last ASR packet, even after finger-up.
+        if (transcriptFinal && consumeTranscript(text)) {
+            consumed = true
+            audio.clear()
+            return
+        }
+        emit(DoubaoEvent.Transcript(text, transcriptFinal))
+        if (transcriptFinal) {
+            forwarding = true
+            emitReply()
+            for (chunk in audio) emit(DoubaoEvent.Audio(chunk))
+            audio.clear()
+        }
     }
 
     private suspend fun emitReply() {

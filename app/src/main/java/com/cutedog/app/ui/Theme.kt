@@ -5,7 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
+import android.content.SharedPreferences
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -62,12 +64,14 @@ internal fun Modifier.creamCard(radius: Dp = 22.dp): Modifier {
     val scheme = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(radius)
     val dark = scheme.surface.luminance() < .35f
-    val warm = if (dark) Color.Black else Color(0xFF8C5D38)
+    val warm = if (dark) Color.Black else Color(0xFF794528)
     val edge = if (dark) Color.White.copy(alpha = .13f) else Color.White
-    return shadow(7.dp, shape, clip = false, ambientColor = warm.copy(alpha = .44f), spotColor = warm.copy(alpha = .38f))
+    return shadow(10.dp, shape, clip = false, ambientColor = warm.copy(alpha = .36f), spotColor = warm.copy(alpha = .43f))
         .clip(shape)
-        .background(Brush.linearGradient(listOf(scheme.surfaceBright, scheme.surface, scheme.surfaceContainerLow)))
-        .border(1.dp, Brush.verticalGradient(listOf(edge, scheme.outlineVariant.copy(alpha = .45f))), shape)
+        .background(Brush.linearGradient(0f to scheme.surfaceBright, .55f to scheme.surface,
+            1f to lerp(scheme.surface, scheme.surfaceContainerHighest, .45f)))
+        .border(1.dp, Brush.linearGradient(0f to edge, .46f to edge.copy(alpha = if (dark) .06f else .7f),
+            1f to scheme.outline.copy(alpha = .23f)), shape)
 }
 
 @Composable
@@ -76,12 +80,25 @@ internal fun Modifier.coffeeButton(radius: Dp = 18.dp): Modifier {
     val c = MaterialTheme.colorScheme.primary
     return shadow(6.dp, shape, clip = false, ambientColor = Color(0x80654A31), spotColor = Color(0x99674126))
         .clip(shape)
-        .background(Brush.linearGradient(listOf(lerp(c, Color.White, .14f), c, lerp(c, Color.Black, .12f))))
-        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .26f), Color.Transparent)), shape)
+        .background(Brush.linearGradient(0f to lerp(c, Color.White, .22f), .42f to c, 1f to lerp(c, Color.Black, .18f)))
+        .border(1.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = .44f), Color.Transparent,
+            Color.Black.copy(alpha = .15f))), shape)
 }
+
+internal val LocalQuietMotion = compositionLocalOf { false }
 
 @Composable
 fun CuteDogTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("pet", 0) }
+    var quiet by remember { mutableStateOf(prefs.getBoolean("reducedMotion", false)) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
+            if (key == "reducedMotion") quiet = p.getBoolean(key, false)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
     MaterialTheme(
         colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors,
         shapes = Shapes(small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp),
@@ -96,6 +113,6 @@ fun CuteDogTheme(content: @Composable () -> Unit) {
             labelLarge = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp),
             labelSmall = TextStyle(fontSize = 12.sp, lineHeight = 17.sp)
         ),
-        content = content
+        content = { CompositionLocalProvider(LocalQuietMotion provides quiet, content = content) }
     )
 }

@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ChatRequestFactoryTest {
+    @Test fun localCommandsAreNeverSentAsContextOrRetryTargets() {
+        val command = ChatMessage(4, "user", "记录经期结束", 4, voice = true, localCommand = true)
+        fun build(id: Long) = ChatRequestFactory.create("https://example.org", "model", "key",
+            listOf(command) + history, emptyList(), false, userMessageId = id)
+        assertFalse(String(build(3).payload).contains(command.content))
+        assertTrue(runCatching { build(4) }.exceptionOrNull() is ChatException)
+    }
+
     private val history = listOf(ChatMessage(1, "user", "第一条 \"问题\"\n与换行", 1), ChatMessage(2, "assistant", "回答", 2), ChatMessage(3, "user", "继续", 3))
     private fun request(memories: List<Memory> = emptyList(), enabled: Boolean = false, selected: Long? = null) =
         ChatRequestFactory.create("https://example.org/v1", "example-model", "fixture-key", history, memories, enabled, name = "糯米", userMessageId = selected)

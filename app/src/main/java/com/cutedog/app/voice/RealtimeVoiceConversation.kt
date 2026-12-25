@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.cutedog.app.chat.ChatPolicy
 import com.cutedog.app.chat.ChatRepository
+import com.cutedog.app.life.VoiceReview
 import com.cutedog.app.pet.PetSettings
 import com.cutedog.app.voice.doubao.DoubaoEvent
 import com.cutedog.app.voice.doubao.DoubaoHistory
@@ -139,8 +140,12 @@ internal class RealtimeVoiceConversation(
         }
         var userId: Long? = null
         var answer = ""
+        var handled = false
         try {
-            client.converse(voiceKey, searchKey, instructions, history, capture.input) { event ->
+            client.converse(voiceKey, searchKey, instructions, history, capture.input, consumeTranscript = {
+                handled = VoiceReview.route(context, it, onStatus)
+                handled
+            }) { event ->
                 when (event) {
                     DoubaoEvent.Ready -> Unit
                     is DoubaoEvent.Transcript -> {
@@ -160,6 +165,7 @@ internal class RealtimeVoiceConversation(
                     is DoubaoEvent.Audio -> audio.send(event.pcm)
                 }
             }
+            if (handled) return@coroutineScope
             userId?.let { id ->
                 if (answer.isNotBlank()) withContext(Dispatchers.IO) { repository.saveReply(id, answer) }
             }
@@ -173,7 +179,7 @@ internal class RealtimeVoiceConversation(
     }
 
     private fun recentTurns(repository: ChatRepository): List<DoubaoHistory> =
-        repository.messages().takeLast(24).zipWithNext().filter { (user, reply) ->
+        repository.messages().filterNot { it.localCommand }.takeLast(24).zipWithNext().filter { (user, reply) ->
             user.role == "user" && reply.role == "assistant"
         }.takeLast(8).flatMap { (user, reply) ->
             listOf(DoubaoHistory("user", user.content.take(1_000)),

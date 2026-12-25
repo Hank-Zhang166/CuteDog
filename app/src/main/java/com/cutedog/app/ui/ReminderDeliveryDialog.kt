@@ -44,11 +44,11 @@ internal fun ReminderDeliveryDialog(onDismiss: () -> Unit, onEdit: (Reminder) ->
                 }
                 LazyColumn(Modifier.weight(1f).testTag("delivery_list"), verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(top = 12.dp, bottom = 12.dp)) {
                     item { Text("权限或系统限制导致的未送达提醒会留在这里。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { FilterChip(pendingOnly, { pendingOnly = true }, label = { Text("待处理") }); FilterChip(!pendingOnly, { pendingOnly = false }, label = { Text("最近记录") }) } }
+                    item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { CreamChip(pendingOnly, { pendingOnly = true }, label = { Text("待处理") }); CreamChip(!pendingOnly, { pendingOnly = false }, label = { Text("最近记录") }) } }
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                            OutlinedButton(onClick = { retrying = true; scope.launch { try { withContext(Dispatchers.IO) { scheduler.retryPending() }; revision++; onChanged() } catch (e: Exception) { error = "重试失败，请检查通知权限。" } finally { retrying = false } } }, enabled = !retrying, modifier = Modifier.fillMaxWidth().testTag("delivery_retry")) { Text(if (retrying) "正在检查提醒…" else "重试待处理提醒") }
+                            CreamButton(onClick = { retrying = true; scope.launch { try { withContext(Dispatchers.IO) { scheduler.retryPending() }; revision++; onChanged() } catch (e: Exception) { error = "重试失败，请检查通知权限。" } finally { retrying = false } } }, enabled = !retrying, modifier = Modifier.fillMaxWidth().testTag("delivery_retry")) { Text(if (retrying) "正在检查提醒…" else "重试待处理提醒") }
                         }
                     }
                     if (records.isEmpty()) item { EmptyNote(if (pendingOnly) "没有待处理的记录" else "还没有提醒记录", "新的提醒状态会在这里显示。") }

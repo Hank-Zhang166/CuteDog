@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.cutedog.app.data.Reminder
+import com.cutedog.app.life.MemoVoice
 import com.cutedog.app.reminder.ReminderDraftParser
 import java.time.Instant
 import java.time.LocalDate
@@ -49,6 +52,7 @@ internal fun ReminderEditor(
     onDelete: (Reminder) -> Unit,
     initialTitle: String = "",
     initialDueAt: Long? = null,
+    voice: MemoVoice? = null,
 ) {
     val savingNow by rememberUpdatedState(saving)
     val sheet = rememberModalBottomSheetState(
@@ -72,6 +76,7 @@ internal fun ReminderEditor(
     var title by rememberSaveable { mutableStateOf(original?.title ?: initialTitle.take(200)) }
     var details by rememberSaveable { mutableStateOf(original?.details.orEmpty()) }
     var dueAt by rememberSaveable { mutableLongStateOf(original?.dueAt ?: initialDueAt ?: nextHour) }
+    var needsTime by rememberSaveable { mutableStateOf(voice != null && initialDueAt == null) }
     var lead by rememberSaveable { mutableStateOf((original?.leadMinutes ?: 0).toString()) }
     var repeat by rememberSaveable { mutableStateOf(original?.repeat ?: "none") }
     var priority by rememberSaveable { mutableIntStateOf(original?.priority ?: 2) }
@@ -81,7 +86,9 @@ internal fun ReminderEditor(
     var deleteConfirm by rememberSaveable { mutableStateOf(false) }
     var picking by rememberSaveable { mutableStateOf(false) }
 
-    val draft = remember(title, now, zone) { ReminderDraftParser.parse(title, now, zone) }
+    val draft = remember(title, now, zone) {
+        if (voice == null) ReminderDraftParser.parse(title, now, zone) else null
+    }
     val titleFocus = remember { FocusRequester() }
     val detailsFocus = remember { FocusRequester() }
     val fieldShape = RoundedCornerShape(16.dp)
@@ -91,6 +98,7 @@ internal fun ReminderEditor(
         val minutes = lead.toIntOrNull()
         error = when {
             title.isBlank() -> "请给事项起个名字。"
+            needsTime -> "请先选择提醒时间。"
             dueAt <= System.currentTimeMillis() && dueAt != original?.dueAt -> "请选择将来的提醒时间。"
             minutes == null || minutes !in 0..10080 -> "提前量应在 0 到 10080 分钟之间。"
             category.isBlank() -> "请填写分类。"
@@ -138,6 +146,7 @@ internal fun ReminderEditor(
         fun chooseTime(value: Long) {
             focus.clearFocus()
             dueAt = value
+            needsTime = false
             error = null
         }
 
@@ -148,8 +157,12 @@ internal fun ReminderEditor(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (voice != null) {
+                        LifeObject(LifeSection.MEMO, 46.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Text(
-                        if (original == null) "记一件小事" else "编辑事项",
+                        if (voice != null) "确认语音备忘录" else if (original == null) "记一件小事" else "编辑事项",
                         modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge
                     )
                     TextButton(
@@ -163,11 +176,39 @@ internal fun ReminderEditor(
                         }
                     ) { Text("取消") }
                 }
-                OutlinedTextField(
+                if (voice?.eventAt != null && title == initialTitle && !needsTime) {
+                    Row(Modifier.fillMaxWidth().creamCard(20.dp)
+                        .background(Brush.linearGradient(listOf(colors.primaryContainer, colors.tertiaryContainer)))
+                        .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf("提醒时间" to dueAt, "事项时间" to voice.eventAt).forEachIndexed { index, (label, value) ->
+                            if (index == 1) {
+                                MemoGlyph(MemoIcon.NEXT, 22.dp, colors.secondary)
+                                Spacer(Modifier.width(16.dp))
+                            }
+                            val date = Instant.ofEpochMilli(value).atZone(zone)
+                            Column(Modifier.weight(1f)) {
+                                Text(label, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                                Text(date.format(clockFormat), style = MaterialTheme.typography.headlineMedium,
+                                    color = colors.primary)
+                                Text(date.format(DateTimeFormatter.ofPattern("M 月 d 日")), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    if (dueAt > voice.eventAt)
+                        Text("提醒晚于事项时间，请核对。", color = colors.error)
+                } else if (voice != null) {
+                    Text(when {
+                        needsTime && voice.needsTime -> "提醒时间不够明确或已经过去，请重新选择。"
+                        needsTime -> "选一个提醒时间，保存后才会提醒你。"
+                        else -> "核对内容和提醒时间，保存后才会提醒你。"
+                    }, color = colors.primary, style = MaterialTheme.typography.bodyMedium)
+                }
+                CreamField(
                     title, { title = it.take(200); error = null },
                     modifier = Modifier.fillMaxWidth().focusRequester(titleFocus).testTag("reminder_title"),
                     label = { Text("标题（必填）") }, placeholder = { Text("明天下午三点给老师发邮件") },
                     singleLine = true, enabled = !saving, shape = fieldShape,
+                    leadingIcon = { MemoGlyph(MemoIcon.FLAG, 20.dp, colors.secondary) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                     keyboardActions = KeyboardActions(onNext = { detailsFocus.requestFocus() })
                 )
@@ -188,7 +229,7 @@ internal fun ReminderEditor(
                         }
                     }
                 }
-                OutlinedTextField(
+                CreamField(
                     details, { details = it.take(10000) },
                     modifier = Modifier.fillMaxWidth().focusRequester(detailsFocus).testTag("reminder_details"),
                     label = { Text("备注（选填）") }, minLines = 1, maxLines = 4,
@@ -203,7 +244,7 @@ internal fun ReminderEditor(
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text("提醒时间", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                            Text(formatTime(dueAt), style = MaterialTheme.typography.titleMedium)
+                            Text(if (needsTime) "请选择时间" else formatTime(dueAt), style = MaterialTheme.typography.titleMedium)
                         }
                         Text("自选时间", style = MaterialTheme.typography.labelLarge, color = colors.primary)
                     }
@@ -211,7 +252,7 @@ internal fun ReminderEditor(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         val choices = listOf("1 小时后" to nextHour, "今晚" to tonight, "明早" to tomorrow)
                         choices.forEachIndexed { index, (label, time) ->
-                            val active = time / 60_000L == dueAt / 60_000L &&
+                            val active = !needsTime && time / 60_000L == dueAt / 60_000L &&
                                 choices.indexOfFirst { it.second == time } == index
                             val available = time > now
                             Surface(
@@ -265,7 +306,7 @@ internal fun ReminderEditor(
                 }
                 AnimatedVisibility(visible = expanded) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
+                        CreamField(
                             category, { category = it.take(24); error = null },
                             modifier = Modifier.fillMaxWidth().testTag("reminder_category"),
                             label = { Text("分类") }, singleLine = true, shape = fieldShape, enabled = !saving
@@ -273,16 +314,16 @@ internal fun ReminderEditor(
                         Text("优先级", style = MaterialTheme.typography.labelLarge)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf(1 to "低", 2 to "普通", 3 to "重要").forEach { (value, label) ->
-                                FilterChip(priority == value, { priority = value }, label = { Text(label) }, enabled = !saving)
+                                CreamChip(priority == value, { priority = value }, label = { Text(label) }, enabled = !saving)
                             }
                         }
                         Text("重复方式", style = MaterialTheme.typography.labelLarge)
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             listOf("none", "daily", "weekly", "monthly").forEach { value ->
-                                FilterChip(repeat == value, { repeat = value }, label = { Text(repeatLabel(value)) }, enabled = !saving)
+                                CreamChip(repeat == value, { repeat = value }, label = { Text(repeatLabel(value)) }, enabled = !saving)
                             }
                         }
-                        OutlinedTextField(
+                        CreamField(
                             lead, { lead = it.filter(Char::isDigit).take(5); error = null },
                             modifier = Modifier.fillMaxWidth().testTag("reminder_lead"),
                             label = { Text("提前提醒（分钟，0 为准时）") }, singleLine = true,
@@ -330,6 +371,7 @@ internal fun ReminderEditor(
     }
     if (picking) ReminderDateTimePicker(dueAt, onDismiss = { picking = false }) { millis ->
         dueAt = millis
+        needsTime = false
         error = null
         picking = false
     }

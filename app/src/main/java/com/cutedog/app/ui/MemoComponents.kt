@@ -67,15 +67,19 @@ internal fun LattePanel(title: String, caption: String, modifier: Modifier = Mod
                         footer: @Composable ColumnScope.() -> Unit) {
     val c = MaterialTheme.colorScheme
     val dark = c.surface.luminance() < .35f
-    val tint = if (dark) Color(0xFF755039) else Color(0xFFEAC8A4)
+    val tint = if (dark) Color(0xFF754932) else Color(0xFFE9B779)
     BoxWithConstraints(modifier.fillMaxWidth().creamCard(25.dp)
         .background(Brush.linearGradient(listOf(c.surface, c.primaryContainer, tint)))) {
         val cup = (maxWidth * .39f).coerceIn(88.dp, 154.dp)
         Canvas(Modifier.matchParentSize()) {
-            drawCircle(Color.White.copy(alpha = if (dark) .04f else .17f), size.width * .31f,
-                Offset(size.width * .95f, size.height))
-            drawCircle(Color.White.copy(alpha = .32f), size.width * .29f,
-                Offset(size.width * .95f, size.height), style = Stroke(1.dp.toPx()))
+            val sun = Color.White.copy(alpha = if (dark) .06f else .32f)
+            drawRect(Brush.linearGradient(0f to Color.Transparent, .23f to sun, .40f to Color.Transparent,
+                .45f to sun, .53f to Color.Transparent, 1f to Color.Transparent,
+                start = Offset.Zero, end = Offset(size.width, size.height * .63f)))
+            val center = Offset(size.width - cup.toPx() * .52f, size.height * .59f)
+            drawCircle(Brush.radialGradient(listOf(Color(0x44683A1E), Color.Transparent), center, cup.toPx() * .60f),
+                cup.toPx() * .60f, center)
+            drawCircle(sun, cup.toPx() * .59f, center, style = Stroke(1.dp.toPx()))
         }
         Column(Modifier.padding(start = 20.dp, end = cup + 8.dp, top = 18.dp, bottom = 17.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -84,7 +88,7 @@ internal fun LattePanel(title: String, caption: String, modifier: Modifier = Mod
             footer()
         }
         Image(painterResource(R.drawable.paw_latte), contentDescription = null,
-            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).size(cup))
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 6.dp).size(cup).arrive(caption, 90))
     }
 }
 

@@ -1,12 +1,19 @@
 package com.cutedog.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -41,6 +48,7 @@ internal fun LifeBackButton(back: () -> Unit) {
 @Composable
 internal fun LifeScreen(
     section: LifeSection?, pending: Int, open: (LifeSection?) -> Unit,
+    review: VoiceReview? = null,
     memo: @Composable (() -> Unit) -> Unit
 ) {
     val back: () -> Unit = { open(null) }
@@ -58,14 +66,16 @@ internal fun LifeScreen(
                     modifier = Modifier.weight(1f).padding(start = 6.dp))
                 LifeObject(section, 46.dp)
             }
-            Box(Modifier.weight(1f).fillMaxWidth().testTag("page_" + section.key)) {
+            key(review?.id) {
+                Box(Modifier.weight(1f).fillMaxWidth().testTag("page_" + section.key)) {
                 when (section) {
-                    LifeSection.CYCLE -> CyclePage()
-                    LifeSection.ANNIVERSARY -> AnniversaryPage()
-                    LifeSection.ITEMS -> ItemPage()
-                    LifeSection.CHECKLIST -> ChecklistPage()
-                    LifeSection.FOOD -> FoodPage()
+                    LifeSection.CYCLE -> CyclePage(review?.action)
+                    LifeSection.ANNIVERSARY -> AnniversaryPage(review?.action)
+                    LifeSection.ITEMS -> ItemPage(review?.action)
+                    LifeSection.CHECKLIST -> ChecklistPage(review?.action)
+                    LifeSection.FOOD -> FoodPage(review?.action)
                     LifeSection.MEMO -> Unit
+                }
                 }
             }
         }
@@ -75,36 +85,37 @@ internal fun LifeScreen(
 @Composable
 private fun LifeHub(pending: Int, open: (LifeSection) -> Unit) {
     val colors = MaterialTheme.colorScheme
+    var help by rememberSaveable { mutableStateOf(false) }
+    var setup by rememberSaveable { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    if (help) VoiceExamples { help = false }
+    if (setup) DoubaoSettingsDialog { setup = false }
     BoxWithConstraints(Modifier.fillMaxSize().testTag("life_hub")) {
         val columns = if (maxWidth >= 580.dp) 3 else 2
         val rows = LifeSection.entries.size / columns
-        val icon = ((maxHeight - 98.dp) / rows - 94.dp).coerceIn(68.dp, 126.dp)
+        val icon = ((maxHeight - 108.dp) / rows - 88.dp).coerceIn(72.dp, 135.dp)
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 18.dp, vertical = 18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth().padding(bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("日常", style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
-                Text(LocalDate.now().format(DateTimeFormatter.ofPattern("M 月 d 日  EEEE", Locale.CHINESE)),
-                    style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                Column(Modifier.weight(1f)) {
+                    Text("日常", style = MaterialTheme.typography.headlineLarge)
+                    Text(LocalDate.now().format(DateTimeFormatter.ofPattern("M 月 d 日  EEEE", Locale.CHINESE)),
+                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                }
+                Row(Modifier.creamCard(28.dp).padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { help = true }, modifier = Modifier.testTag("voice_examples")) {
+                        Text("语音指令")
+                    }
+                    VoiceInputButton(true, onStart = { status = "" }, onText = { status = it },
+                        onStatus = { status = it }, onSetup = { setup = true })
+                }
             }
+            if (status.isNotBlank()) Text(status, color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium)
             for (row in LifeSection.entries.chunked(columns)) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(13.dp)) {
                     for (entry in row) {
-                        val tint = entry.tint.copy(alpha = if (colors.surface.luminance() < .35f) .17f else .42f)
-                        Column(Modifier.weight(1f).fillMaxHeight().creamCard(24.dp)
-                            .background(Brush.linearGradient(listOf(Color.Transparent, tint)))
-                            .testTag("life_" + entry.key).clickable { open(entry) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)) {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                LifeObject(entry, icon)
-                                Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp)) {
-                                    MemoGlyph(MemoIcon.NEXT, 16.dp, colors.primary.copy(alpha = .62f))
-                                }
-                            }
-                            Text(entry.title, style = MaterialTheme.typography.titleMedium)
-                            Text(if (entry == LifeSection.MEMO && pending > 0) "还有 $pending 件待办" else entry.hint,
-                                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
-                                modifier = Modifier.padding(top = 3.dp))
-                        }
+                        LifeTile(entry, icon, pending, Modifier.weight(1f).fillMaxHeight()) { open(entry) }
                     }
                 }
             }
@@ -112,16 +123,88 @@ private fun LifeHub(pending: Int, open: (LifeSection) -> Unit) {
     }
 }
 
+@Composable
+private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, modifier: Modifier, open: () -> Unit) {
+    val c = MaterialTheme.colorScheme
+    val dark = c.surface.luminance() < .35f
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed && !LocalQuietMotion.current) .954f else 1f,
+        spring(dampingRatio = .65f, stiffness = 720f), label = "轻按日常")
+    Column(modifier.arrive(entry, entry.ordinal * 26)
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .creamCard(26.dp).testTag("life_" + entry.key)
+        .clickable(interactionSource = source, indication = LocalIndication.current, onClick = open)
+        .drawWithCache {
+            val ink = entry.tint.copy(alpha = if (dark) .23f else .68f)
+            val wash = Brush.radialGradient(listOf(ink, Color.Transparent),
+                Offset(size.width * .83f, size.height * .24f), size.width * .95f)
+            val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .12f else .72f),
+                Color.Transparent, entry.tint.copy(alpha = .08f)))
+            val center = Offset(size.width * .49f, side.toPx() * .55f + 10.dp.toPx())
+            val radius = side.toPx() * .51f
+            onDrawBehind {
+                drawRect(wash)
+                drawCircle(rim, radius, center)
+                drawCircle(rim, radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            }
+        }.padding(horizontal = 15.dp, vertical = 12.dp)) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            LifeObject(entry, side)
+            Box(Modifier.align(Alignment.TopEnd).size(23.dp)
+                .background(c.surface.copy(alpha = .74f), CircleShape), contentAlignment = Alignment.Center) {
+                MemoGlyph(MemoIcon.NEXT, 14.dp, c.primary)
+            }
+        }
+        Text(entry.title, style = MaterialTheme.typography.titleMedium)
+        Text(if (entry == LifeSection.MEMO && pending > 0) "还有 $pending 件待办" else entry.hint,
+            style = MaterialTheme.typography.labelSmall, color = c.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+    }
+}
+
+@Composable
+internal fun VoiceExamples(close: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val examples = listOf(
+        LifeSection.MEMO to "明天九点提醒我，明晚五点开会",
+        LifeSection.CYCLE to "记录今天经期开始，有点腰酸",
+        LifeSection.ANNIVERSARY to "记一下妈妈的生日是六月八号",
+        LifeSection.ITEMS to "记住护照放在衣柜第二层\n护照放哪了",
+        LifeSection.CHECKLIST to "把护照加入旅行清单\n勾选旅行清单里的雨伞",
+        LifeSection.FOOD to "把牛肉面加入正餐\n帮我抽个早餐"
+    )
+    AlertDialog(onDismissRequest = close, title = { Text("试着这样说") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("在日常、陪伴或桌宠菜单按住麦克风，说完松手。需要改动记录时，先核对再保存。")
+                examples.forEach { (section, phrase) ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LifeObject(section, 38.dp)
+                        Column {
+                            Text(section.title, style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                            Text(phrase, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+                Text("语音会发给豆包听写。指令保存在本机聊天记录里，后续对话会跳过这些指令。",
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("知道了") } })
+}
+
 /** The six clay miniatures share one transparent 3 by 2 atlas. */
 @Composable
-private fun LifeObject(entry: LifeSection, side: Dp) {
+internal fun LifeObject(entry: LifeSection, side: Dp) {
     val atlas = ImageBitmap.imageResource(R.drawable.life_icons)
     Canvas(Modifier.size(side)) {
         val cell = atlas.width / 3
         val n = size.minDimension.toInt()
         val pivot = Offset(size.width * .5f, size.height * .88f)
-        drawOval(Brush.radialGradient(listOf(Color(0x276E442D), Color.Transparent), pivot, size.width * .39f),
-            Offset(size.width * .1f, size.height * .8f), androidx.compose.ui.geometry.Size(size.width * .8f, size.height * .16f))
+        withTransform({ scale(1f, .19f, pivot) }) {
+            drawCircle(Brush.radialGradient(listOf(Color(0x556E442D), Color.Transparent), pivot, n * .43f),
+                n * .43f, pivot)
+        }
         drawImage(atlas, srcOffset = IntOffset(entry.ordinal % 3 * cell, entry.ordinal / 3 * cell),
             srcSize = IntSize(cell, cell), dstSize = IntSize(n, n), filterQuality = FilterQuality.Medium)
     }

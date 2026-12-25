@@ -83,7 +83,32 @@ class DoubaoRealtimeClientTest {
         assertFalse(failure?.message.orEmpty().contains("secret"))
     }
 
-    private class SpeechFixture : WebSocket.Factory {
+    @Test fun delayedFinalCommandDiscardsEarlyReplyAndCancelsRemoteGeneration() = runBlocking {
+        val frames = Channel<ByteArray>(1)
+        val events = mutableListOf<DoubaoEvent>()
+        val commands = mutableListOf<String>()
+        val fixture = SpeechFixture(delayed = true)
+        val row = launch {
+            DoubaoRealtimeClient(fixture).converse("fixture-speech", "", "糯米", emptyList(), frames,
+                consumeTranscript = { commands.add(it); true }) {
+                events.add(it)
+                if (it is DoubaoEvent.Transcript && !it.final) fixture.sendFinal()
+            }
+        }
+        withTimeout(5000) {
+            frames.send(ByteArray(640))
+            fixture.earlyReplySent.await()
+            assertTrue(commands.isEmpty())
+            frames.close()
+            row.join()
+        }
+        assertEquals(listOf("明天九点提醒我开会"), commands)
+        assertTrue(events.none { it is DoubaoEvent.Audio || it is DoubaoEvent.Reply })
+        assertEquals(listOf("response.cancel", "session.close"), fixture.commands.takeLast(2))
+    }
+
+    private class SpeechFixture(private val delayed: Boolean = false) : WebSocket.Factory {
+        lateinit var sendFinal: () -> Unit
         val commands = mutableListOf<String>()
         val audioFrames = mutableListOf<ByteArray>()
         val earlyReplySent = CompletableDeferred<Unit>()
@@ -107,7 +132,9 @@ class DoubaoRealtimeClientTest {
                             audioFrames.add(Base64.getDecoder().decode(event.getString("audio")))
                             if (audioFrames.size == 1) {
                                 receive("""{"type":"conversation.item.input_audio_transcription.delta","delta":"小狗"}""")
-                                receive("""{"type":"conversation.item.input_audio_transcription.completed","transcript":"小狗好"}""")
+                                if (delayed) sendFinal = {
+                                    receive("""{"type":"conversation.item.input_audio_transcription.completed","transcript":"明天九点提醒我开会"}""")
+                                } else receive("""{"type":"conversation.item.input_audio_transcription.completed","transcript":"小狗好"}""")
                                 receive("""{"type":"response.output_text.delta","delta":"我来"}""")
                                 receive("""{"type":"response.output_text.done","text":"我来啦！"}""")
                                 receive("""{"type":"response.output_audio.delta","delta":"AQI="}""")

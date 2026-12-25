@@ -32,11 +32,11 @@ internal object ChatRequestFactory {
             throw ChatException(e.message ?: "服务地址无效")
         }
         val targetHistory = if (userMessageId == null) history else {
-            val index = history.indexOfFirst { it.id == userMessageId && it.role == "user" }
+            val index = history.indexOfFirst { it.id == userMessageId && it.role == "user" && !it.localCommand }
             if (index < 0) throw ChatException("这条消息已经删除，无法重试。")
             history.take(index + 1)
         }
-        val eligible = targetHistory.filter { it.role in setOf("user", "assistant") && it.content.isNotBlank() }
+        val eligible = targetHistory.filter { !it.localCommand && it.role in setOf("user", "assistant") && it.content.isNotBlank() }
         if (eligible.lastOrNull()?.role != "user") throw ChatException("请先输入想聊的内容，或选择一条用户消息重试。")
         val bounded = try { ChatPolicy.boundedHistory(eligible) } catch (e: IllegalArgumentException) {
             throw ChatException(e.message ?: "消息过长")

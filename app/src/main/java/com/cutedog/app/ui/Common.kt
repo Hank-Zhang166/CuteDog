@@ -51,8 +51,8 @@ internal fun EmptyNote(title: String, detail: String) {
 }
 
 @Composable
-internal fun NavGlyph(index: Int, active: Boolean) {
-    val color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+internal fun NavGlyph(index: Int, active: Boolean, color: androidx.compose.ui.graphics.Color =
+    if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant) {
     Canvas(Modifier.size(23.dp)) {
         val w = size.width; val h = size.height; val line = Stroke(1.8.dp.toPx())
         when (index) {

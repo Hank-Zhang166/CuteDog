@@ -3,6 +3,7 @@ package com.cutedog.app.ui
 import android.animation.ValueAnimator
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.clickable
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -30,6 +31,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.cutedog.app.chat.*
+import com.cutedog.app.life.VoiceReview
+import com.cutedog.app.life.parseVoiceAction
+import java.time.Instant
+import java.time.ZoneId
 import com.cutedog.app.BuildConfig
 import com.cutedog.app.pet.PetSettings
 import com.cutedog.app.voice.PetSpeech
@@ -62,6 +67,10 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
     var error by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(voiceDraft != null) }
     var showVoiceSettings by rememberSaveable { mutableStateOf(voiceSetup) }
+    val voiceReady = remember(showVoiceSettings, showSettings) {
+        com.cutedog.app.voice.doubao.DoubaoSettings(context).hasVoiceKey
+    }
+    var showExamples by rememberSaveable { mutableStateOf(false) }
     var showMemories by rememberSaveable { mutableStateOf(false) }
     var clearConfirm by remember { mutableStateOf(false) }
     var deleteId by rememberSaveable { mutableLongStateOf(0L) }
@@ -107,7 +116,7 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
                 repository.observeMessages().collect { records ->
                     messages = records
                     failedUserId = records.lastOrNull()
-                        ?.takeIf { it.role == "user" && (!it.voice || BuildConfig.LEGACY_SPEECH) }
+                        ?.takeIf { it.role == "user" && !it.localCommand && (!it.voice || BuildConfig.LEGACY_SPEECH) }
                         ?.id ?: 0L
                 }
             } catch (e: CancellationException) { throw e }
@@ -177,7 +186,7 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
             Column(Modifier.weight(1f)) {
                 Text("和$name 聊聊", style = MaterialTheme.typography.titleLarge,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (busy) "耳朵竖起来啦…" else if (configured) "你的萨摩耶伙伴" else "连接模型后就能聊天",
+                Text(if (busy) "耳朵竖起来啦…" else if (voiceReady) "按住麦克风，说给我听" else if (configured) "你的萨摩耶伙伴" else "连接模型后就能聊天",
                     style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -199,6 +208,7 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
                             modifier = Modifier.testTag("chat_memories"))
                         DropdownMenuItem(text = { Text("设置") }, onClick = { showTools = false; showSettings = true })
                     }
+                    DropdownMenuItem(text = { Text("语音指令") }, onClick = { showTools = false; showExamples = true })
                     DropdownMenuItem(text = { Text("导出") }, enabled = messages.isNotEmpty(),
                         onClick = { showTools = false; exportChat() })
                     DropdownMenuItem(text = { Text("清空聊天") }, enabled = messages.isNotEmpty(),
@@ -211,22 +221,42 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (messages.isEmpty() && !busy) item {
-                SoftCard(Modifier.fillMaxWidth()) {
-                    Text("和${name}打个招呼", style = MaterialTheme.typography.titleLarge)
-                    Text(if (configured) "今天有什么想跟小狗分享的？" else "连上你自己的模型服务，$name 就能读到你写的话。", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (!configured) FilledTonalButton(onClick = { showSettings = true }) { Text("连接模型服务") }
+                LattePanel("和${name}打个招呼", "陪你聊聊") {
+                    Text(if (voiceReady) "想说说今天的小事，还是要我帮忙记下来？" else if (configured)
+                        "今天有什么想跟小狗分享的？" else "设置语音或文字服务后就能聊天。", style = MaterialTheme.typography.bodyMedium)
+                    if (!configured && !voiceReady) CreamButton(onClick = { showSettings = true }) { Text("连接模型服务") }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp).creamCard(22.dp)
+                    .clickable { showExamples = true }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LifeObject(LifeSection.MEMO, 56.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("试试语音指令", style = MaterialTheme.typography.titleMedium)
+                        Text("「明早九点提醒我开会」", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                    }
+                    MemoGlyph(MemoIcon.NEXT, 18.dp, colors.secondary)
                 }
             }
             items(messages, key = { it.id }) { item ->
                 val user = item.role == "user"
                 val speakerName = if (user) "你" else name
                 val label = when {
+                    item.localCommand -> "$speakerName · 语音指令"
                     !item.voice -> speakerName
                     user -> "$speakerName · 语音输入"
                     else -> "$speakerName · 语音回复"
                 }
                 ChatBubble(label, item.content, user,
                     onDelete = { deleteId = item.id }, deleteTag = "chat_delete_${item.id}")
+                if (item.localCommand) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        val whenSpoken = Instant.ofEpochMilli(item.createdAt).atZone(ZoneId.systemDefault())
+                        val command = parseVoiceAction(item.content, whenSpoken)
+                        if (command == null || !VoiceReview.open(context, command)) {
+                            context.message("暂时打不开这条指令，请再说一遍。")
+                        }
+                    }) { Text("查看指令") }
+                }
             }
             speaking?.let { speech ->
                 item(key = "speaking") {
@@ -302,6 +332,7 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
     }
     if (showSettings) AiSettingsDialog(onDismiss = { showSettings = false; configured = runCatching { settings.hasApiKey }.getOrDefault(false) })
     if (showVoiceSettings) DoubaoSettingsDialog(onDismiss = { showVoiceSettings = false })
+    if (showExamples) VoiceExamples { showExamples = false }
     if (showMemories) MemoryDialog { showMemories = false }
     if (clearConfirm) AlertDialog(onDismissRequest = { clearConfirm = false }, title = { Text("清空本机聊天记录？") }, text = { Text("此操作无法撤销。长期记忆单独管理；已经发送给服务商的数据不在本机控制范围内。") }, confirmButton = { TextButton(onClick = { scope.launch { try { requestJob?.cancelAndJoin(); requestGeneration++; withContext(Dispatchers.IO) { repository.clear() }; messages = emptyList(); error = null; failedUserId = 0; truncated = false } catch (e: Exception) { error = "清空失败，请重试。" } }; clearConfirm = false }) { Text("清空") } }, dismissButton = { TextButton(onClick = { clearConfirm = false }) { Text("取消") } })
     if (deleteId > 0) AlertDialog(onDismissRequest = { deleteId = 0 }, title = { Text("删除这条消息？") }, text = { Text("将删除本机记录，并取消正在进行的回复。已经发送给服务商的数据无法从这里撤回。") }, confirmButton = { TextButton(onClick = { val target = deleteId; deleteId = 0; scope.launch { try { requestJob?.cancelAndJoin(); requestGeneration++; withContext(Dispatchers.IO) { repository.deleteMessage(target) }; messages = withContext(Dispatchers.IO) { repository.messages() }; if (failedUserId == target) failedUserId = 0; error = null } catch (e: Exception) { error = "删除失败，请重试。" } } }) { Text("删除消息") } }, dismissButton = { TextButton(onClick = { deleteId = 0 }) { Text("取消") } })
@@ -327,13 +358,13 @@ internal fun AiSettingsDialog(onDismiss: () -> Unit) {
             shape = RoundedCornerShape(28.dp), color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
             Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("连接你的模型", style = MaterialTheme.typography.headlineMedium)
-                OutlinedButton(onClick = { showDoubao = true }, modifier = Modifier.fillMaxWidth()) {
+                CreamButton(onClick = { showDoubao = true }, modifier = Modifier.fillMaxWidth()) {
                     Text("设置豆包实时语音")
                 }
                 Text("支持 OpenAI 兼容的对话服务。DeepSeek 地址可填写 https://api.deepseek.com，模型使用你指定的 deepseek-flash。需要你自己的 API Key 和可用额度。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedTextField(endpoint, { endpoint = it }, label = { Text("HTTPS 接口根地址（/v1 按服务商要求）") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
-                OutlinedTextField(model, { model = it }, label = { Text("模型名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
-                OutlinedTextField(key, { key = it }, label = { Text(if (hasKey) "新 API Key（留空保留已有密钥）" else "API Key") }, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(16.dp))
+                CreamField(endpoint, { endpoint = it }, label = { Text("HTTPS 接口根地址（/v1 按服务商要求）") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+                CreamField(model, { model = it }, label = { Text("模型名称") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(16.dp))
+                CreamField(key, { key = it }, label = { Text(if (hasKey) "新 API Key（留空保留已有密钥）" else "API Key") }, modifier = Modifier.fillMaxWidth(), visualTransformation = PasswordVisualTransformation(), singleLine = true, shape = RoundedCornerShape(16.dp))
                 Text(if (hasKey) "设备上已保存加密密钥。" else "还未保存密钥。", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Text("密钥通过 Android Keystore 加密后保存在本机。接口地址必须可信；消息和密钥会发送给你填写的服务。更换服务后请确认服务商条款。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -354,7 +385,7 @@ internal fun AiSettingsDialog(onDismiss: () -> Unit) {
                     colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onPrimary)) {
                     Text("保存配置")
                 }
-                if (hasKey) OutlinedButton(onClick = { runCatching { settings.apiKey = "" }.onSuccess { hasKey = false; key = "" }.onFailure { error = "无法清除密钥。" } }, modifier = Modifier.fillMaxWidth()) { Text("清除本机 API Key") }
+                if (hasKey) CreamButton(onClick = { runCatching { settings.apiKey = "" }.onSuccess { hasKey = false; key = "" }.onFailure { error = "无法清除密钥。" } }, modifier = Modifier.fillMaxWidth()) { Text("清除本机 API Key") }
                 TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("关闭") }
             }
         }
@@ -402,13 +433,13 @@ internal fun MemoryDialog(onDismiss: () -> Unit) {
                             Text("记忆由你亲自添加和编辑，不会从聊天中自动提取。关闭后保留在本机，但不会用于后续模型请求。", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("允许对话使用长期记忆", modifier = Modifier.weight(1f))
-                                Switch(enabled, { if (it) confirmEnable = true else { settings.memoryEnabled = false; enabled = false } })
+                                CreamSwitch(enabled, { if (it) confirmEnable = true else { settings.memoryEnabled = false; enabled = false } })
                             }
                         }
                     }
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            OutlinedTextField(text, { text = it.take(2000) }, label = { Text(if (editingId == 0L) "添加一条记忆" else "修改这条记忆") }, modifier = Modifier.fillMaxWidth().testTag("memory_input"), maxLines = 5, enabled = !busy, shape = RoundedCornerShape(16.dp))
+                            CreamField(text, { text = it.take(2000) }, label = { Text(if (editingId == 0L) "添加一条记忆" else "修改这条记忆") }, modifier = Modifier.fillMaxWidth().testTag("memory_input"), maxLines = 5, enabled = !busy, shape = RoundedCornerShape(16.dp))
                             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(onClick = { val value = text.trim(); val id = editingId; mutate(onSuccess = { text = ""; editingId = 0 }) { repository.saveMemory(id, value) } }, enabled = text.isNotBlank() && !busy, modifier = Modifier.weight(1f).testTag("memory_save")) { Text(if (busy) "正在保存…" else "保存记忆") }

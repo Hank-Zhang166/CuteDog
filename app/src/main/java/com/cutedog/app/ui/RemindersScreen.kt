@@ -36,12 +36,45 @@ import kotlinx.coroutines.delay
 
 private val timeFormat = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINESE)
 private val dayFormat = DateTimeFormatter.ofPattern("M月d日", Locale.CHINESE)
+
+private class MemoExample(val sample: DraftSample, val alarm: (ZonedDateTime) -> ZonedDateTime)
+
+private fun tomorrow(title: String, hour: Int, minute: Int = 0): MemoExample {
+    val time = LocalTime.of(hour, minute)
+    return MemoExample(DraftSample(title, "明天 " + time.format(timeFormat))) {
+        it.toLocalDate().plusDays(1).atTime(time).atZone(it.zone)
+    }
+}
+
+private val memoExamples = listOf(
+    MemoExample(DraftSample("起身喝水", "30 分钟后")) { it.plusMinutes(30) },
+    tomorrow("取快递", 16, 30),
+    MemoExample(DraftSample("晾衣服", "1 小时后")) { it.plusHours(1) },
+    tomorrow("带好门禁卡", 8, 15),
+    tomorrow("交报告", 10),
+    tomorrow("买牛奶和鸡蛋", 18),
+    tomorrow("给家里打电话", 20, 30),
+    MemoExample(DraftSample("休息眼睛", "20 分钟后")) { it.plusMinutes(20) }
+)
+private val memoSamples = memoExamples.map { it.sample }
+
 private fun dayLabel(date: LocalDate, today: LocalDate) = when (date) {
     today -> "今天"
     today.plusDays(1) -> "明天"
     today.plusDays(2) -> "后天"
     today.minusDays(1) -> "昨天"
     else -> if (date.year == today.year) date.format(dayFormat) else date.toString()
+}
+
+@Composable
+private fun currentMinute(): Long {
+    val now by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            delay(60_000L - System.currentTimeMillis() % 60_000L)
+            value = System.currentTimeMillis()
+        }
+    }
+    return now
 }
 
 @Composable
@@ -66,12 +99,7 @@ internal fun RemindersScreen(
     var backups by rememberSaveable { mutableStateOf(false) }
     var missed by rememberSaveable { mutableStateOf(false) }
     var searchFocus by remember { mutableStateOf(false) }
-    val now by produceState(initialValue = System.currentTimeMillis()) {
-        while (true) {
-            delay(60_000L - System.currentTimeMillis() % 60_000L)
-            value = System.currentTimeMillis()
-        }
-    }
+    val now = currentMinute()
     fun hideIme() { focus.clearFocus(force = true); keyboard?.hide() }
     fun reset() {
         filter = 0; category = null; selectedDate = null; prioritySort = false
@@ -120,7 +148,10 @@ internal fun RemindersScreen(
                 AnimatedVisibility(!searchFocus && search.isEmpty()) { DailyProgress(plan.today, plan.total, plan.done) }
             }
             item("find") {
-                Row(Modifier.fillMaxWidth().creamCard(18.dp).padding(start = 14.dp),
+                val focusColor by animateColorAsState(if (searchFocus) c.secondary else Color.Transparent,
+                    label = "备忘搜索焦点")
+                Row(Modifier.fillMaxWidth().creamCard(18.dp).border(1.5.dp, focusColor, RoundedCornerShape(18.dp))
+                    .padding(start = 14.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     MemoGlyph(MemoIcon.FIND, 19.dp, c.onSurfaceVariant)
                     BasicTextField(search, { search = it.take(200) },
@@ -151,12 +182,12 @@ internal fun RemindersScreen(
                     AnimatedVisibility(showFilters) {
                         Column {
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(category == null, { category = null }, label = { Text("所有分类") })
-                                categories.forEach { value -> FilterChip(category == value, { category = value }, label = { Text(value) }) }
+                                CreamChip(category == null, { category = null }, label = { Text("所有分类") })
+                                categories.forEach { value -> CreamChip(category == value, { category = value }, label = { Text(value) }) }
                             }
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FilterChip(!prioritySort, { prioritySort = false }, label = { Text("时间从早到晚") })
-                                FilterChip(prioritySort, { prioritySort = true }, label = { Text("重要优先") })
+                                CreamChip(!prioritySort, { prioritySort = false }, label = { Text("时间从早到晚") })
+                                CreamChip(prioritySort, { prioritySort = true }, label = { Text("重要优先") })
                             }
                         }
                     }
@@ -183,7 +214,16 @@ internal fun RemindersScreen(
                     }
                 }
             }
-            if (plan.visible.isEmpty()) item("empty") {
+            if (filter == 0 && !filtered && search.isBlank() && !searchFocus && text.isBlank()) item("examples") {
+                DraftShelf("memo", memoSamples, initiallyOpen = reminders.isEmpty()) { index ->
+                    if (!saving) {
+                        hideIme()
+                        val example = memoExamples[index]
+                        onExpand(example.sample.title, example.alarm(ZonedDateTime.now()).toInstant().toEpochMilli())
+                    }
+                }
+            }
+            if (plan.visible.isEmpty() && (reminders.isNotEmpty() || filter != 0 || filtered || search.isNotBlank())) item("empty") {
                 EmptyNote(if (search.isNotEmpty() || filtered) "没找到符合条件的事项" else "这里还很清爽",
                     if (search.isNotEmpty() || filtered) "试试其他关键词，或清除筛选。" else "在下方记一件事，比如「明天下午三点取快递」。")
             }
@@ -263,7 +303,8 @@ private fun QuickNote(
             IconButton({ submit() }, enabled = enabled, modifier = Modifier.size(43.dp).testTag("memo_quick_save")
                 .semantics { contentDescription = if (draft == null) "确认时间" else "快速保存" }
                 .then(if (enabled) Modifier.coffeeButton(22.dp) else Modifier.background(colors.primaryContainer, CircleShape))) {
-                MemoGlyph(MemoIcon.ARROW, tint = if (enabled) colors.onPrimary else colors.primary)
+                if (saving) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp)
+                else MemoGlyph(MemoIcon.ARROW, tint = if (enabled) colors.onPrimary else colors.primary)
             }
         }
     }
@@ -271,25 +312,32 @@ private fun QuickNote(
 
 @Composable
 internal fun ReminderRow(item: Reminder, onClick: () -> Unit, onComplete: () -> Unit,
-                         showDate: Boolean = false, now: Long = System.currentTimeMillis()) {
+                         showDate: Boolean = false, now: Long = currentMinute()) {
     val c = MaterialTheme.colorScheme
     val overdue = !item.completed && item.dueAt < now
     val date = Instant.ofEpochMilli(item.dueAt).atZone(ZoneId.systemDefault())
     val time = (if (showDate) dayLabel(date.toLocalDate(), now.memoDate()) + " " else "") + date.format(timeFormat)
     val ink = if (item.completed) c.onSurfaceVariant else c.onSurface
+    val dueSoon = !item.completed && item.dueAt - now in 1L..3_600_000L
+    val badge = when {
+        overdue -> "已逾期"
+        dueSoon -> "${(item.dueAt - now + 59_999L) / 60_000L} 分钟后"
+        else -> null
+    }
     Row(Modifier.fillMaxWidth().testTag("reminder_${item.id}").creamCard(19.dp)
         .clickable(onClick = onClick).padding(start = 3.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(48.dp).testTag("reminder_complete_${item.id}").clip(CircleShape)
             .semantics { contentDescription = (if (item.completed) "撤销完成：" else "完成：") + item.title }
             .toggleable(item.completed, role = Role.Checkbox) { onComplete() }, contentAlignment = Alignment.Center) {
-            val tone by animateColorAsState(if (item.completed) c.primary else Color.Transparent, label = "勾选")
-            Box(Modifier.size(23.dp).background(tone, CircleShape)
-                .border(1.6.dp, if (item.completed) c.primary else c.outline, CircleShape), contentAlignment = Alignment.Center) {
-                if (item.completed) MemoGlyph(MemoIcon.TICK, 18.dp, c.onPrimary)
-            }
+            CheckMark(item.completed)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (badge != null) Text(badge,
+                Modifier.background(if (overdue) c.errorContainer else c.tertiaryContainer, CircleShape)
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                color = if (overdue) c.onErrorContainer else c.onTertiaryContainer)
             Text(item.title, style = MaterialTheme.typography.titleMedium, color = ink,
                 textDecoration = if (item.completed) TextDecoration.LineThrough else null)
             if (item.details.isNotBlank()) Text(item.details, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -298,7 +346,7 @@ internal fun ReminderRow(item: Reminder, onClick: () -> Unit, onComplete: () -> 
                 val color = if (overdue) c.error else c.onSurfaceVariant
                 MemoGlyph(MemoIcon.CLOCK, 14.dp, color)
                 Spacer(Modifier.width(4.dp))
-                Text((if (overdue) "已逾期 · " else "") + time, style = MaterialTheme.typography.labelSmall, color = color)
+                Text(time, style = MaterialTheme.typography.labelSmall, color = color)
                 Text("  ·  " + item.category + if (item.repeat != "none") " · ${repeatLabel(item.repeat)}" else "",
                     style = MaterialTheme.typography.labelSmall, color = c.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
