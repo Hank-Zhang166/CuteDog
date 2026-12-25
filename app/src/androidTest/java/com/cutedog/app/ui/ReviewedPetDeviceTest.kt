@@ -419,6 +419,28 @@ class ReviewedPetDeviceTest {
             return try { requireNotNull(screenshot.copy(Bitmap.Config.ARGB_8888, false)) }
             finally { screenshot.recycle() }
         }
+        // Launcher can own focus before the wallpaper and dock finish their transition.
+        // Take a stable reference before touching the dog. Never resample after opening the panel.
+        fun stableLauncher(): Bitmap {
+            val dog = bounds().apply { inset(-24, -24) }
+            val deadline = SystemClock.uptimeMillis() + 5000L
+            var previous = screenshotForPixelComparison()
+            while (SystemClock.uptimeMillis() < deadline) {
+                SystemClock.sleep(160)
+                val current = screenshotForPixelComparison()
+                var changed = 0
+                for (yg in 2..17) for (xg in 1..19) {
+                    val x = current.width * xg / 20
+                    val y = current.height * yg / 20
+                    if (!dog.contains(x, y) && previous.getPixel(x, y) != current.getPixel(x, y)) changed++
+                }
+                previous.recycle()
+                if (changed <= 3) return current
+                previous = current
+            }
+            previous.recycle()
+            throw AssertionError("Launcher did not settle before opening the menu")
+        }
         fun assertLauncherPixelsUnchanged(before: Bitmap, menu: Rect, dogBefore: Rect) {
             val after = screenshotForPixelComparison()
             try {
@@ -603,7 +625,7 @@ class ReviewedPetDeviceTest {
                 val launcher = requireNotNull(foregroundActivity())
                 assertTrue("Expected Launcher beneath the overlay: $launcher", launcher.contains("launcher", ignoreCase = true))
                 if (voice != null) {
-                    val baseline = screenshotForPixelComparison()
+                    val baseline = stableLauncher()
                     try {
                         val dogBefore = bounds()
                         touchDog(true)
@@ -711,7 +733,7 @@ class ReviewedPetDeviceTest {
                 awaitMenuInput()
                 tap(petOutside.exactCenterX(), petOutside.exactCenterY())
                 await("The floating dog intercepted the menu's outside tap", 5000) { namedMenuWindow() == null }
-                val baseline = screenshotForPixelComparison()
+                val baseline = stableLauncher()
                 try {
                     val dogBefore = bounds()
                     touchDog(true)

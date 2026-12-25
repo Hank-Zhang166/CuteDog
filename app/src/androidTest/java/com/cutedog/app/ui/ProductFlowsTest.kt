@@ -269,6 +269,23 @@ class ProductFlowsTest {
         }
     }
 
+    private fun cancelReview() {
+        // The sheet can already be in the semantics tree while its dialog window is sliding up.
+        // Wait for the on-screen target to stop moving before injecting a real tap.
+        val button = compose.onNodeWithText("取消")
+        var lastTop = Float.NaN
+        var stationarySince = 0L
+        compose.waitUntil(5000) {
+            val top = button.fetchSemanticsNode().boundsInWindow.top
+            val now = android.os.SystemClock.uptimeMillis()
+            if (!button.isDisplayed() || top != lastTop) stationarySince = now
+            lastTop = top
+            now - stationarySince >= 100
+        }
+        button.performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithText("取消").fetchSemanticsNodes().isEmpty() }
+    }
+
     @Test fun builtInSamplesStayOutOfTheUsersRecords() {
         val dates = DateBook(context)
         val store = ItemStore.get(context)
@@ -278,24 +295,20 @@ class ProductFlowsTest {
             compose.onNodeWithTag("nav_0").performClick()
             compose.onNodeWithTag("life_$page").performScrollTo().performClick()
         }
-        fun cancel() {
-            compose.onNodeWithText("取消").performClick()
-            compose.waitUntil(5000) { compose.onAllNodesWithText("取消").fetchSemanticsNodes().isEmpty() }
-        }
         open("memo")
         compose.onNodeWithTag("memo_example_0").performClick()
         compose.onNodeWithTag("reminder_title").assertTextContains("起身喝水")
-        cancel()
+        cancelReview()
         open("items")
         compose.waitUntil(5000) { compose.onAllNodesWithTag("items_example_0").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithTag("items_example_0").performClick()
         compose.onNodeWithText("套用位置示例").assertExists()
-        cancel()
+        cancelReview()
         open("anniversary")
         compose.onNodeWithText("在一起的第一天").performClick()
         compose.onNodeWithText("保存").performClick()
         compose.onNodeWithText("请选择日期").assertExists()
-        cancel()
+        cancelReview()
         assertTrue(dates.marks.isEmpty() && store.list().isEmpty() && repo.list().isEmpty())
     }
 
@@ -305,29 +318,25 @@ class ProductFlowsTest {
         val store = ItemStore.get(context)
         assumeTrue("Use an empty daily library", dates.cycles.isEmpty() && dates.marks.isEmpty() &&
             choices.all.isEmpty() && store.list().isEmpty())
-        fun cancel() {
-            compose.onNodeWithText("取消").performClick()
-            compose.waitUntil(5000) { compose.onAllNodesWithText("取消").fetchSemanticsNodes().isEmpty() }
-        }
         try {
             speak("记录今天经期开始，有点腰酸", "确认经期记录")
             compose.onNodeWithText("有点腰酸").assertExists()
-            cancel()
+            cancelReview()
             assertTrue(dates.cycles.isEmpty())
             speak("记一下妈妈的生日是六月八号", "确认纪念日")
             compose.onNodeWithText("妈妈的生日").assertExists()
-            cancel()
+            cancelReview()
             assertTrue(dates.marks.isEmpty())
             speak("记一下护照放在衣柜第二层", "确认物品位置")
             compose.onNodeWithText("衣柜第二层").assertExists()
-            cancel()
+            cancelReview()
             assertTrue(store.list().isEmpty())
             speak("把雨伞加入旅行清单", "确认保存")
             compose.onNodeWithText("物品名称").assertTextContains("雨伞")
-            cancel()
+            cancelReview()
             speak("把牛肉面加入正餐", "确认保存")
             compose.onNodeWithText("菜名或店名").assertTextContains("牛肉面")
-            cancel()
+            cancelReview()
             assertTrue(choices.all.isEmpty())
             speak("抽个早餐", "换一个")
             assertTrue(choices.contains("menus"))
