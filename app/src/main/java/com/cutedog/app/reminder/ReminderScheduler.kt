@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.util.Log
+import androidx.core.database.sqlite.transaction
 import com.cutedog.app.data.Reminder
 import com.cutedog.app.data.ReminderRepository
 
@@ -123,9 +124,7 @@ class ReminderScheduler(context: Context) {
     }
 
     private fun captureDue(id: Long, now: Long, fromSafety: Boolean) {
-        val db = repository.database
-        db.beginTransaction()
-        try {
+        repository.database.transaction {
             val item = repository.get(id)
             if (item != null && !item.completed) {
                 if (ReminderTime.alarmAt(item) <= now) {
@@ -140,8 +139,7 @@ class ReminderScheduler(context: Context) {
                     repository.setSnooze(id, 0)
                 }
             }
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
     }
 
     fun retryPending(): Int = synchronized(lock) {
@@ -150,9 +148,7 @@ class ReminderScheduler(context: Context) {
     }
 
     fun completeOccurrence(id: Long, occurrenceAt: Long? = null, deliveryToken: String? = null) {
-        val db = repository.database
-        db.beginTransaction()
-        try {
+        repository.database.transaction {
             val item = repository.get(id)
             if (item != null) {
                 val occurrence = occurrenceAt ?: item.dueAt
@@ -166,8 +162,7 @@ class ReminderScheduler(context: Context) {
                 repository.acknowledgeDelivery(id, normalToken(occurrence))
                 if (item.dueAt == occurrence) repository.setSnooze(id, 0)
             }
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
         dogReminders.remove(id, occurrenceAt)
         repository.get(id)?.let(::schedule)
         dismissNotification(id, deliveryToken)

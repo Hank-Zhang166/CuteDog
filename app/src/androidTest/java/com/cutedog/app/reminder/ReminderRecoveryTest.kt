@@ -1,5 +1,6 @@
 package com.cutedog.app.reminder
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -125,6 +126,35 @@ class ReminderRecoveryTest {
         scheduler.cancel(second.id)
         assertNull(sharedIntent())
         assertEquals(0, sharedAlarmCount())
+    }
+
+    @Test fun twoBlockedDaysOfOneReminderRemainVisibleWhenPermissionReturns() {
+        val day = 86_400_000L
+        val item = save(System.currentTimeMillis() - day - 60_000L, repeat = "daily")
+        val occurrences = listOf(item.dueAt, item.dueAt + day)
+        for (due in occurrences) {
+            val token = ReminderScheduler.normalToken(due)
+            assertTrue(repository.claimDelivery(item.id, token, expectedDue = due))
+            repository.updateDelivery(item.id, token, "blocked", "Fixture: notification permission was off")
+            assertTrue(repository.advance(item.id, due, due + day))
+        }
+        try {
+            dispatch(reconcile())
+            await("Missing combined notification for two occurrences of one task") {
+                manager.activeNotifications.any {
+                    it.tag == "missed-summary" && it.id == ReminderReceiver.NOTIFICATION_ID &&
+                        it.notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.lines()
+                            ?.count { line -> line.contains(item.title) } == 2
+                }
+            }
+            dispatch(reconcile())
+            val rows = repository.pendingDeliveries()
+            assertEquals(occurrences, rows.map { it.dueAt }.sorted())
+            assertTrue(rows.all { it.status == "summarized" && it.attempts == 1 })
+            assertTrue(manager.activeNotifications.none { it.tag == item.id.toString() })
+        } finally {
+            manager.cancel("missed-summary", ReminderReceiver.NOTIFICATION_ID)
+        }
     }
 
     @Test fun temporaryFailureBacksOffThenReplaysExactlyOnce() {

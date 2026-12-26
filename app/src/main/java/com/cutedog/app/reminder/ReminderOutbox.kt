@@ -60,7 +60,9 @@ internal class ReminderOutbox(private val context: Context) {
             }
             return 0
         }
-        if (ready.size > 3) return sendSummary(ready)
+        // A regular card is keyed by reminder ID. Two different occurrences of
+        // the same task would overwrite each other during a catch-up delivery.
+        if (ready.size > 3 || ready.distinctBy { it.reminderId }.size < ready.size) return sendSummary(ready)
         var sent = 0
         ready.forEach { record ->
             if (repository.get(record.reminderId)?.completed != false) return@forEach
