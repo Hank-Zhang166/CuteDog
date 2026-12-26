@@ -342,6 +342,7 @@ jobs:
               if result['status']=='passed' and not observed(name,result): state='缺少送达证据'
               if result.get('cleanupErrors'): notes.append('清理失败')
               if result.get('failureKind'): notes.append(kinds.get(result['failureKind'],'详见分项报告'))
+              if result.get('deepEnabledByHost'): notes.append('镜像默认关闭深睡，测试时临时开启')
               if name=='doze' and obs.get('deepStateAtDelivery')=='IDLE': notes.append('休眠中送达')
               path_label={'primary':'主闹钟','reconciled':'补查送达','unconfirmed':'未判定送达途径'}.get(obs.get('path'))
               if path_label: notes.append(path_label)

@@ -623,6 +623,13 @@ class Host:
                     raise RuntimeError("Forced Doze or simulated battery state remains active after restoration")
             attempt("verify-idle-battery-restoration", verify_idle_battery)
             self.restore["dozeChanged"] = bool(errors)
+        if self.restore.get("deepEnabledByHost"):
+            def restore_deep_mode():
+                self.shell("dumpsys", "deviceidle", "disable", "deep", label="restore-deep-idle-switch")
+                if "mDeepEnabled=false" not in self.shell("dumpsys", "deviceidle", label="verify-original-idle-switch").stdout:
+                    raise RuntimeError("Deep idle switch not restored to its original disabled state")
+                self.restore["deepEnabledByHost"] = False
+            attempt("restore-deep-idle-switch", restore_deep_mode)
         # Remove this fixture before restoring timezone; that restoration emits another real system event.
         if self.current_fixture:
             fixture = self.current_fixture
@@ -681,6 +688,21 @@ class Host:
         self.save()
         return errors
 
+    def prepare_deep_idle(self, result):
+        # Some API 35 system images ship with deep idle off. Only change the dedicated
+        # emulator, never whitelist the app, and persist rollback before issuing the command.
+        idle = self.shell("dumpsys", "deviceidle", label="doze-switch-preflight").stdout
+        enabled = re.search(r"\bmDeepEnabled=(true|false)\b", idle)
+        if not enabled or "mForceIdle=false" not in idle:
+            raise Blocked("Cannot establish the initial deep idle switch and unforced state")
+        result["deepEnabledByHost"] = enabled.group(1) == "false"
+        if result["deepEnabledByHost"]:
+            self.restore["deepEnabledByHost"] = True
+            self.save()
+            self.shell("dumpsys", "deviceidle", "enable", "deep", label="enable-deep-idle")
+            if "mDeepEnabled=true" not in self.shell("dumpsys", "deviceidle", label="verify-deep-idle-switch").stdout:
+                raise Blocked("Android image did not enable deep idle")
+
     def await_no_exemption(self, wait_seconds):
         # A previous test's wake-up can leave a temporary allowlist entry. Do not consume
         # the new fixture's alarm interval waiting for it, and never modify the allowlist.
@@ -713,6 +735,7 @@ class Host:
         self.save()
         try:
             if scenario == "doze":
+                self.prepare_deep_idle(result)
                 self.await_no_exemption(wait_seconds=30)
             if scenario == "timezone":
                 if not self.restore.get("timezoneSetter"):
@@ -1008,6 +1031,40 @@ class HostBoundaryTests(unittest.TestCase):
         result["item"]["dueAt"] = 5678
         with self.assertRaises(AssertionError): check_inspection(result, seed)
 
+
+    def test_idle_preflight_preserves_enabled_and_refuses_unknown_or_forced_state(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            host = Host(argparse.Namespace(serial="emulator-5554"), Path(temporary), {})
+            with mock.patch.object(host, "shell") as shell:
+                shell.return_value.stdout = "mDeepEnabled=true mForceIdle=false"
+                result = {}
+                host.prepare_deep_idle(result)
+                self.assertFalse(result["deepEnabledByHost"])
+                for state in ("mForceIdle=false", "mDeepEnabled=false mForceIdle=true"):
+                    shell.return_value.stdout = state
+                    with self.assertRaises(Blocked):
+                        host.prepare_deep_idle({})
+                self.assertEqual(host.restore_device(), [])
+                self.assertEqual([call.args for call in shell.call_args_list], [("dumpsys", "deviceidle")] * 3)
+
+    def test_disabled_idle_is_restored_even_when_enabling_is_inconclusive(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled), tempfile.TemporaryDirectory() as temporary:
+                host = Host(argparse.Namespace(serial="emulator-5554"), Path(temporary), {})
+                off = "mDeepEnabled=false mForceIdle=false"
+                responses = [off, "", "mDeepEnabled=true" if enabled else off, "", off]
+                outputs = [subprocess.CompletedProcess([], 0, item, "") for item in responses]
+                with mock.patch.object(host, "shell", side_effect=outputs) as shell:
+                    if enabled:
+                        host.prepare_deep_idle({})
+                    else:
+                        with self.assertRaises(Blocked):
+                            host.prepare_deep_idle({})
+                    self.assertTrue(host.restore["deepEnabledByHost"])
+                    self.assertEqual(host.restore_device(), [])
+                    self.assertFalse(host.restore["deepEnabledByHost"])
+                    self.assertEqual(shell.call_args_list[1].args[-2:], ("enable", "deep"))
+                    self.assertEqual(shell.call_args_list[3].args[-2:], ("disable", "deep"))
 
     def test_cleanup_attempts_all_independent_restorations(self):
         with tempfile.TemporaryDirectory() as temporary:
