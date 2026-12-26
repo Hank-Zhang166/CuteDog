@@ -23,6 +23,7 @@ on:
       - 'scripts/licenses/**'
       - 'scripts/run-device-*.sh'
       - 'scripts/profile-device.py'
+      - 'scripts/device-smoke.py'
       - 'scripts/setup-ci-kvm.py'
       - 'scripts/tests/**'
   pull_request:
@@ -250,6 +251,9 @@ jobs:
               failures.extend(case['id'] for case in result.get('testCases',[]) if case['status'] in ('error','failed'))
               failures.extend(missing+result.get('unexpectedSkipped',[]))
           lines.extend(['', f"性能与生命周期检查 · {profile.get('status','not_run')}"])
+          failures.extend('profile.'+entry['name'] for entry in profile.get('checks',[]) if entry.get('status')=='failed')
+          if profile.get('ui_retries'):
+              lines.append(f"界面切换中重新采集了 {len(profile['ui_retries'])} 次，原始记录见 performance/navigation。")
           if profile.get('status')=='partial':
               lines.append('未采集完整的动作计数器数据，详见 `performance/profile.json`。')
           # Only test identifiers go into the durable summary. Keep stack traces in short-lived evidence.

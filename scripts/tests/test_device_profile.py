@@ -144,12 +144,58 @@ class OfflineProfileRegression(unittest.TestCase):
                 return ''
             device.run = fake_run
             for _ in range(2):
-                with self.assertRaisesRegex(RuntimeError, 'fresh path'):
-                    device.tree()
+                with self.assertRaisesRegex(p.WindowNotReady, 'null root'):
+                    device.tree(attempts=1)
                 self.assertNotIn('xml', device.last_ui)
                 self.assertIn('ERROR: null root', (Path(folder)/device.last_ui['dump_output']).read_text())
             self.assertEqual(2, len(set(targets)))
             self.assertTrue(all('cutedog-profile-ui.xml' not in path for path in targets))
+
+    def test_window_transition_retries_only_fresh_observations(self):
+        with tempfile.TemporaryDirectory() as folder:
+            device = p.Device('offline-fixture', Path(folder))
+            targets, reads = [], []
+            def run(*args, **kwargs):
+                if args[:3] == ('shell','uiautomator','dump'):
+                    targets.append(args[-1])
+                    if len(targets) == 1:
+                        return 'ERROR: null root node returned by UiTestAutomationBridge.'
+                if args[:2] == ('shell','cat'):
+                    reads.append(args[-1])
+                    return ET.tostring(tree(['首页','小狗']), encoding='utf-8', xml_declaration=True).decode()
+                return ''
+            device.run = run
+            with patch.object(p.time, 'sleep'):
+                self.assertTrue(p.ui_observation(device.tree())['has_navigation'])
+            self.assertEqual(2, len(set(targets)))
+            self.assertEqual([targets[-1]], reads)
+            self.assertEqual(1, len(device.ui_retries))
+            self.assertIn('null root', (Path(folder)/'navigation/0001-metadata.json').read_text(encoding='utf-8'))
+            self.assertIn('xml', device.last_ui)
+
+    def test_persistent_empty_root_fails_and_real_adb_errors_are_not_retried(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(p.time, 'sleep'):
+            device = p.Device('offline-fixture', Path(folder))
+            device.run = lambda *a, **kw: 'ERROR: null root node returned by UiTestAutomationBridge.'
+            with self.assertRaises(p.WindowNotReady):
+                device.tree()
+            self.assertEqual(3, device.sequence)
+            def disconnected(*args, **kwargs):
+                raise RuntimeError('device offline')
+            device.run = disconnected
+            with self.assertRaisesRegex(RuntimeError, 'offline'):
+                device.tree()
+            self.assertEqual(4, device.sequence)
+
+    def test_transient_foreign_window_cannot_trigger_a_swipe(self):
+        device = p.Device('offline-fixture', Path('.'))
+        snapshots = iter([tree(['小狗'], package='com.android.systemui'), tree(['首页','小狗','召唤小狗'])])
+        device.tree = lambda: next(snapshots)
+        commands = []
+        device.run = lambda *a, **kw: commands.append(a) or ''
+        with patch.object(p.time, 'sleep'):
+            device.tap('召唤小狗', scroll=True)
+        self.assertEqual(['tap'], [c[2] for c in commands if c[:2] == ('shell','input')])
 
     def test_timeout_keeps_command_stage_and_partial_output(self):
         with tempfile.TemporaryDirectory() as folder:

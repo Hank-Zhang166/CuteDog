@@ -305,6 +305,10 @@ def scene_observation(raw, tree):
             "anr_note": "lastanr and events are historical evidence; neither alone proves an ANR at this failure"}
 
 
+class WindowNotReady(RuntimeError):
+    """UIAutomator observed a transition, not a usable snapshot."""
+
+
 class Device:
     def __init__(self, serial, output, adb="adb"):
         self.serial, self.output, self.executable = serial, output, adb
@@ -315,6 +319,7 @@ class Device:
         self.last_ui = None
         self.scenes = []
         self.failure_captures = []
+        self.ui_retries = []
 
     def run(self, *args, timeout=45, check=True, binary=False):
         started = time.monotonic()
@@ -353,7 +358,21 @@ class Device:
             path.write_text(text, encoding="utf-8")
         return str(path.relative_to(self.output))
 
-    def tree(self, timeout=20):
+    def tree(self, timeout=20, attempts=3):
+        # Android 15 sometimes reports a null root with exit code 0 while a
+        # window is being replaced. Never retry the input, only the observation.
+        deadline = time.monotonic() + timeout
+        for attempt in range(1, attempts + 1):
+            try:
+                return self._tree_once(max(.1, deadline - time.monotonic()))
+            except WindowNotReady:
+                delay = .4 * attempt
+                if attempt == attempts or time.monotonic() + delay >= deadline:
+                    raise
+                self.ui_retries.append({"stage": self.stage, "sequence": self.sequence, "attempt": attempt})
+                time.sleep(delay)
+
+    def _tree_once(self, timeout):
         self.sequence += 1
         name = f"navigation/{self.sequence:04d}"
         remote = f"/sdcard/cutedog-profile-{self.run_id}-{self.sequence}.xml"
@@ -361,6 +380,8 @@ class Device:
         try:
             stdout = self.run("shell", "uiautomator", "dump", remote, timeout=timeout, check=False)
             self.last_ui["dump_output"] = self.evidence(name + "-dump.txt", stdout)
+            if re.search(r"ERROR:\s*(?:null root node returned|could not get idle state)", stdout, re.I):
+                raise WindowNotReady("UIAutomator has no stable active window: " + stdout.strip()[:160])
             if self.calls and self.calls[-1].get("exit_code") not in (0, None):
                 raise RuntimeError("UIAutomator dump returned an error; see the retained raw output")
             # A fresh path prevents a CLI failure with exit code zero from returning an old tree.
@@ -415,7 +436,7 @@ class Device:
                 record["errors"]["error_events"] = str(error)
         tree = None
         try:
-            tree = self.tree(timeout=12)
+            tree = self.tree(timeout=12, attempts=1 if failure or name == "screen-off" else 3)
             record["fresh_ui_attempt"] = dict(self.last_ui)
             record["evidence"]["xml"] = self.last_ui["xml"]
         except Exception as error:
@@ -455,7 +476,10 @@ class Device:
                     return
             if scroll:
                 if not ui_observation(tree)["has_navigation"]:
-                    raise AssertionError("Cannot safely scroll: app navigation is absent from the single active-window tree")
+                    if attempt >= 2:
+                        raise AssertionError("Cannot safely scroll: app navigation is absent from the single active-window tree")
+                    time.sleep(.5)
+                    continue
                 size = re.findall(r"(\d+)x(\d+)", self.run("shell", "wm", "size"))
                 if not size:
                     raise RuntimeError("Cannot read display dimensions")
@@ -694,7 +718,7 @@ def main():
     device = Device(args.serial, args.output, args.adb)
     report = {"schema_version": 2, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
               "source_commit": args.source_commit or os.getenv("GITHUB_SHA"), "test_tool_commit": os.getenv("GITHUB_SHA"), "github_run_id": os.getenv("GITHUB_RUN_ID"),
-              "serial": args.serial, "checks": [], "measurements": [], "restoration": [], "scenes": device.scenes,
+              "serial": args.serial, "checks": [], "measurements": [], "restoration": [], "scenes": device.scenes, "ui_retries": device.ui_retries,
               "performance_acceptance": "No device-specific FPS/PSS budget has been imposed; measurements are evidence, not a commercial-quality performance claim.",
               "limitations": ["Emulator CPU, GPU, memory and latency are environment observations, not phone battery or thermal measurements.",
                               "Short PSS trends cannot prove absence of leaks. Use long physical-device sessions and heap/allocation profiling for a release claim.",

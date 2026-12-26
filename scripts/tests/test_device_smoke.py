@@ -18,6 +18,27 @@ SPEC.loader.exec_module(smoke)
 
 
 class SmokeBoundaryTests(unittest.TestCase):
+    def test_ui_dump_never_reads_a_stale_upgrade_screen(self):
+        device = smoke.Device('emulator-5554', Path('.'))
+        dumps, reads, removed = [], [], []
+        def adb(*args, **kwargs):
+            if args[:3] == ('shell','uiautomator','dump'):
+                dumps.append(args[-1])
+                if len(dumps) == 1:
+                    return 'ERROR: null root node returned by UiTestAutomationBridge.'
+            if args[:2] == ('shell','cat'):
+                reads.append(args[-1])
+                return '<?xml version="1.0"?><hierarchy><node text="new"/></hierarchy>'
+            if args[:3] == ('shell','rm','-f'):
+                removed.append(args[-1])
+            return ''
+        device.adb = adb
+        with mock.patch.object(smoke.time, 'sleep'):
+            self.assertEqual('new', device.tree().find('node').get('text'))
+        self.assertEqual(2, len(set(dumps)))
+        self.assertEqual([dumps[-1]], reads)
+        self.assertEqual(dumps, removed)
+
     def test_reminder_labels_support_upgrade_and_current_navigation(self):
         device = smoke.Device("emulator-5554", Path("."))
         for tab, label in (("事项", "＋ 新建"), ("备忘录", "新建"), ("日常", "新建")):

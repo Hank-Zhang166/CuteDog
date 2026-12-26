@@ -67,12 +67,22 @@ class Device:
         return result.stdout + result.stderr
 
     def tree(self):
-        self.adb("shell", "uiautomator", "dump", "/sdcard/cutedog-ui.xml", timeout=45)
-        raw = self.adb("shell", "cat", "/sdcard/cutedog-ui.xml")
-        start = raw.find("<?xml")
-        if start < 0:
-            raise RuntimeError("uiautomator did not produce XML")
-        return ET.fromstring(raw[start:])
+        for attempt in range(3):
+            remote = f"/sdcard/cutedog-ui-{uuid.uuid4().hex}.xml"
+            try:
+                result = self.adb("shell", "uiautomator", "dump", remote, timeout=20)
+                if re.search(r"ERROR:\s*(?:null root node returned|could not get idle state)", result, re.I):
+                    if attempt == 2:
+                        raise RuntimeError("UIAutomator has no stable active window: " + result.strip()[:160])
+                    time.sleep(.4 * (attempt + 1))
+                    continue
+                raw = self.adb("shell", "cat", remote, timeout=5)
+                start = raw.find("<?xml")
+                if start < 0:
+                    raise RuntimeError("uiautomator did not produce XML")
+                return ET.fromstring(raw[start:])
+            finally:
+                self.adb("shell", "rm", "-f", remote, timeout=5, check=False)
 
     def find(self, text, contains=False, tree=None):
         labels = text if isinstance(text, tuple) else (text,)
