@@ -9,15 +9,11 @@ import com.cutedog.app.daily.DailyScheduler
 class RestoreReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in ACTIONS) return
-        val pending = goAsync()
-        ReminderExecutor.run {
-            try {
-                try { ReminderScheduler(context.applicationContext).restoreAll() }
-                catch (error: Exception) { Log.w("CuteDogReminders", "Reminder restore failed: ${error.javaClass.simpleName}") }
-                try { DailyScheduler(context.applicationContext).schedule() }
-                catch (error: Exception) { Log.w("CuteDogReminders", "Daily restore failed: ${error.javaClass.simpleName}") }
-            }
-            finally { pending.finish() }
+        runReminderWork(context) {
+            try { ReminderScheduler(context.applicationContext).restoreAll() }
+            catch (error: Exception) { Log.w("CuteDogReminders", "Reminder restore failed: ${error.javaClass.simpleName}") }
+            try { DailyScheduler(context.applicationContext).schedule() }
+            catch (error: Exception) { Log.w("CuteDogReminders", "Daily restore failed: ${error.javaClass.simpleName}") }
         }
     }
 

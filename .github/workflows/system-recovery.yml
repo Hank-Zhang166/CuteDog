@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/system-recovery.yml'
       - 'scripts/system-recovery-validation.py'
+      - 'scripts/tests/test_ci_workflows.py'
       - 'scripts/setup-ci-kvm.py'
       - 'app/src/main/AndroidManifest.xml'
       - 'app/src/main/java/com/cutedog/app/reminder/**'
@@ -21,6 +22,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+defaults:
+  run:
+    # Preserve parser and KVM failures across the pipelines that write evidence.
+    shell: bash
 jobs:
   recover:
     runs-on: ubuntu-24.04
@@ -65,7 +70,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           git status --porcelain > "$EVIDENCE_ROOT/source-status.txt"
           python3 scripts/system-recovery-validation.py self-test 2>&1 | tee "$EVIDENCE_ROOT/host-tests.log"
-      - uses: actions/setup-python@v5
+          python3 -m unittest discover -s scripts/tests -p test_ci_workflows.py
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install artwork encoder
@@ -74,12 +80,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           cmdline-tools-version: '13114758'
           packages: 'platform-tools'
           log-accepted-android-sdk-licenses: false
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
         with:
           cache-disabled: true
       - name: Install pinned compilation SDK
@@ -163,6 +169,21 @@ jobs:
           )"
           export ANDROID_SERIAL="$serial"
           test "$(timeout 30s adb -s "$serial" shell getprop ro.build.version.sdk | tr -d '\r')" = "$REQUESTED_API"
+          test "$(timeout 30s adb -s "$serial" shell getprop ro.kernel.qemu | tr -d '\r')" = 1
+          # ADB can come up before the package manager and credential storage are ready.
+          # Wait only for setup, never retry a missed alarm or restart a measurement.
+          phase=boot_readiness
+          deadline=$((SECONDS+90))
+          until [[ "$(timeout 8s adb -s "$serial" shell getprop sys.boot_completed | tr -d '\r')" == 1 ]] &&
+                timeout 8s adb -s "$serial" shell dumpsys user | grep -F RUNNING_UNLOCKED >/dev/null &&
+                timeout 8s adb -s "$serial" shell pm path android | grep '^package:' >/dev/null; do
+            if (( SECONDS >= deadline )); then
+              echo "::error::Android 15 did not finish booting and unlocking user 0. Recovery scenarios have not run."
+              exit 1
+            fi
+            sleep 2
+          done
+          phase=install
           # Verify BOTH components from the installed test APK before any probe operation.
           # The host later reinstalls the same frozen bytes and verifies installed base.apk hashes.
           timeout 180s adb -s "$serial" install -r -t "$RUNNER_TEMP/recovery-apks/application.apk" > "$EVIDENCE_ROOT/preflight-install-application.log" 2>&1
@@ -247,6 +268,8 @@ jobs:
               ('HOST_TESTS_OUTCOME','BUILD_OUTCOME','APK_INPUTS_OUTCOME','KVM_OUTCOME','EMULATOR_OUTCOME')}
           inputs_path=root/'build-inputs.json';inputs=json.loads(inputs_path.read_text()) if inputs_path.exists() else None
           value['buildInputs']=inputs
+          wrapper=root/'device-wrapper-result.json'
+          value['wrapper']=json.loads(wrapper.read_text()) if wrapper.is_file() else {}
           reports=sorted((root/'host').glob('source-*/apk-*/run-*/summary.json'))
           value['hostReports']=[str(report.relative_to(root)) for report in reports]
           problems=[];host=None
@@ -256,6 +279,8 @@ jobs:
               if inputs.get('sourceDirty') is not False:problems.append('build source cleanliness not established')
           if len(reports)==1:
               host=json.loads(reports[0].read_text())
+              for key in ('sourceCommit','runId','runAttempt','requestedApi'):
+                  if value['wrapper'].get(key)!=value[key]:problems.append('device wrapper '+key+' binding mismatch')
               if host.get('sourceCommit')!=value['sourceCommit']:problems.append('sourceCommit mismatch')
               if host.get('sourceDirty') is not False:problems.append('host source cleanliness not established')
               if host.get('api')!=value['requestedApi']:problems.append('device API mismatch or setup incomplete')
@@ -268,9 +293,16 @@ jobs:
               if not problems:value['scenarios']=host['scenarios']
               value['hostOverallStatus']=host.get('overallStatus','not_run')
           elif reports:problems.append('Unexpected multiple host invocations in one isolated job')
+          else:problems.append('No recovery report was produced')
           value['bindingErrors']=problems
-          passed=bool(host) and not problems and host.get('overallStatus')=='passed' and all(
-              value['scenarios'][name].get('status')=='passed' for name in value['requestedScenarios']) and all(
+          def observed(name,result):
+              observation=result.get('observation',{})
+              return observation.get('observedBeforeProbeRestart') is True and (
+                  name!='doze' or observation.get('deepStateAtDelivery')=='IDLE')
+          passed=bool(host) and not problems and host.get('overallStatus')=='passed' and not host.get('finalCleanupErrors') and (
+              value['wrapper'].get('exitCode')==0 and value['wrapper'].get('phase')=='host_recovery') and all(
+              result.get('status')=='passed' and not result.get('cleanupErrors') and observed(name,result)
+              for name,result in value['scenarios'].items()) and all(
               state=='success' for state in value['stepOutcomes'].values())
           events_started=bool(host) and any(result.get('status')!='not_run' for result in host.get('scenarios',{}).values())
           value['overallStatus']='passed' if passed else 'not_passed' if events_started else 'not_run'
@@ -289,6 +321,46 @@ jobs:
               'runAttempt':value['runAttempt'],'api':value['requestedApi'],'files':hashes},indent=2)+'\n')
           print(json.dumps({'api':value['requestedApi'],'status':value['overallStatus'],'bindingErrors':problems,
                             'scenarios':{name:result.get('status') for name,result in value['scenarios'].items()}},indent=2))
+          # Keep the verdict and non-sensitive milestones readable after the raw evidence expires.
+          labels={'doze':'深度休眠','kill':'进程被杀','reboot':'重启','timezone':'时区变更'}
+          phases={'preflight':'环境准备','seed':'安排提醒','event':'触发系统事件','observe':'等候系统通知','inspect':'核对数据库','complete':'完成','cleanup':'清理'}
+          kinds={'environment':'环境阻塞','delivery':'送达异常','integrity':'数据校验异常','interrupted':'执行中断',
+                 'internal':'执行异常','cleanup':'清理异常'}
+          states={'passed':'通过','blocked':'受阻','failed':'失败','running':'中断','not_run':'未执行'}
+          lines=['## Android 15 提醒恢复验收', '',
+                 f"提交 `{value['sourceCommit'][:12]}` · 第 {value['runAttempt']} 次运行 · 单项观察上限 660 秒",'',
+                 '| 场景 | 结果 | 阶段 | 总耗时 | 等待通知 | 观测 |','|---|---|---|---:|---:|---|']
+          def seconds(ms):
+              return f'{ms/1000:.1f} s' if isinstance(ms,(float,int)) else '—'
+          for name,result in value['scenarios'].items():
+              state=states.get(result['status'],'无效状态')
+              phase=phases.get(result.get('phase'),'—')
+              obs=result.get('observation',{})
+              diag=result.get('diagnostics',{})
+              notes=[]
+              if problems and state!='未执行': state='证据未核实'
+              if result['status']=='passed' and not observed(name,result): state='缺少送达证据'
+              if result.get('cleanupErrors'): notes.append('清理失败')
+              if result.get('failureKind'): notes.append(kinds.get(result['failureKind'],'详见分项报告'))
+              if name=='doze' and obs.get('deepStateAtDelivery')=='IDLE': notes.append('休眠中送达')
+              path_label={'primary':'主闹钟','reconciled':'补查送达','unconfirmed':'未判定送达途径'}.get(obs.get('path'))
+              if path_label: notes.append(path_label)
+              if obs.get('attemptDelayMs') is not None: notes.append('到期至通知调用 '+seconds(obs['attemptDelayMs']))
+              if state!='通过':
+                  for field,label in [('alarmPending','主闹钟仍在等待'),('reconcilePending','补查仍在等待'),
+                                      ('receiverObserved','已观察到广播'),('notificationGranted','有通知权限')]:
+                      if isinstance(diag.get(field),bool): notes.append(label+('✓' if diag[field] else '✗'))
+              wait=obs.get('waitMs',result.get('phaseMs',{}).get('observe'))
+              lines.append(f"| {labels[name]} | {state} | {phase} | {seconds(result.get('durationMs'))} | {seconds(wait)} | {'、'.join(notes) or '—'} |")
+              if not problems and (state!='通过' or result.get('cleanupErrors')):
+                  print(f"::error title=Android 15 · {labels[name]}::{state} · {phase} · {'、'.join(notes) or '详见分项报告'}")
+          failed_steps=[key.removesuffix('_OUTCOME') for key,state in value['stepOutcomes'].items() if state=='failure']
+          if failed_steps: lines.extend(['','失败步骤 ' + ', '.join(failed_steps)])
+          if problems: lines.extend(['','证据校验 · ' + ', '.join(problems)])
+          if host and host.get('finalCleanupErrors'): lines.extend(['','设备状态未完整恢复。'])
+          lines.extend(['', '等待通知的时长包含提醒到期前的等待。详细记录见附件中的 `ci-summary.json` 与 `host/**/summary.json`。'])
+          Path(os.environ['GITHUB_STEP_SUMMARY']).write_text('\n'.join(lines)+'\n')
+          if not passed: raise SystemExit('System recovery acceptance incomplete. See the scenario table in the job summary.')
           PY
       - name: Verify evidence hashes and source binding before upload
         if: always()
@@ -315,9 +387,9 @@ jobs:
           PY
       - name: Always retain original setup logs and device evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: system-recovery-api-${{ matrix.api-level }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/system-recovery-evidence/
           if-no-files-found: error
-          retention-days: 7
+          retention-days: ${{ job.status == 'success' && 2 || 7 }}

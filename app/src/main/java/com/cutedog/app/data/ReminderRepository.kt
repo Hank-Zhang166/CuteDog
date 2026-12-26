@@ -28,18 +28,28 @@ class ReminderRepository(context: Context) {
         val editedTime = existing != null && (existing.dueAt != value.dueAt || existing.timeZoneId != value.timeZoneId)
         val day = if (editedTime) wallTime.dayOfMonth else value.anchorDay.takeIf { it > 0 } ?: wallTime.dayOfMonth
         val anchorTime = if (editedTime || value.anchorTime.isEmpty()) wallTime.toLocalTime().toString() else value.anchorTime
+        val resetSchedule = existing != null && (existing.dueAt != value.dueAt || existing.leadMinutes != value.leadMinutes)
         val fields = ContentValues().apply {
             put("title", value.title); put("details", value.details); put("due_at", value.dueAt)
             put("lead_minutes", value.leadMinutes); put("repeat_rule", value.repeat)
             put("priority", value.priority); put("category", value.category)
-            put("completed", if (value.completed) 1 else 0); put("snoozed_until", value.snoozedUntil)
+            put("completed", if (value.completed) 1 else 0); put("snoozed_until", if (resetSchedule) 0L else value.snoozedUntil)
             put("time_zone_id", value.timeZoneId); put("anchor_day", day); put("anchor_time", anchorTime)
         }
         val db = helper.writableDatabase
         if (value.id == 0L) return db.insertOrThrow("reminders", null, fields)
-        require(db.update("reminders", fields, "id=?", arrayOf(value.id.toString())) == 1) {
-            "事项不存在，可能已被删除"
-        }
+        db.beginTransaction()
+        try {
+            require(db.update("reminders", fields, "id=?", arrayOf(value.id.toString())) == 1) {
+                "事项不存在，可能已被删除"
+            }
+            // Invalidate unsent attempts for a user-edited deadline. A recurrence advance
+            // uses advance(), so receipts for previous occurrences are preserved.
+            if (resetSchedule) db.delete("deliveries",
+                "reminder_id=? AND (due_at=? OR is_snooze=1) AND status IN ('pending','blocked','failed')",
+                arrayOf(value.id.toString(), requireNotNull(existing).dueAt.toString()))
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
         return value.id
     }
 
@@ -58,6 +68,33 @@ class ReminderRepository(context: Context) {
     internal fun setSnooze(id: Long, timestamp: Long) {
         helper.writableDatabase.update("reminders", ContentValues().apply { put("snoozed_until", timestamp) },
             "id=?", arrayOf(id.toString()))
+    }
+
+    /** Only look up timers with outstanding work. Avoid reading notes and history on each wake. */
+    internal fun nextOutstandingAlarm(): Long? = database.rawQuery("""
+        SELECT MIN(at_ms) FROM (
+            SELECT due_at - lead_minutes * 60000 AS at_ms FROM reminders r
+            WHERE completed=0 AND NOT EXISTS
+                (SELECT 1 FROM deliveries d WHERE d.reminder_id=r.id AND d.token=('due:' || r.due_at))
+            UNION ALL SELECT snoozed_until FROM reminders WHERE completed=0 AND snoozed_until>0
+        )
+    """.trimIndent(), null).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+
+    internal fun dueIds(now: Long): List<Long> = database.rawQuery("""
+        SELECT id FROM reminders r WHERE completed=0 AND (
+          (snoozed_until>0 AND snoozed_until<=?) OR
+          (due_at - lead_minutes * 60000 <= CAST(? AS INTEGER) AND (repeat_rule!='none' OR NOT EXISTS
+              (SELECT 1 FROM deliveries d WHERE d.reminder_id=r.id AND d.token=('due:' || r.due_at)))))
+        ORDER BY due_at
+    """.trimIndent(), arrayOf(now.toString(), now.toString())).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) }
+    }
+
+    internal fun retryTimers(): List<Triple<String, Int, Long>> = database.rawQuery("""
+        SELECT status, attempts, MIN(MAX(created_at, last_attempt_at)) FROM deliveries
+        WHERE status IN ('pending','failed') GROUP BY status, attempts
+    """.trimIndent(), null).use { cursor ->
+        buildList { while (cursor.moveToNext()) add(Triple(cursor.getString(0), cursor.getInt(1), cursor.getLong(2))) }
     }
 
     internal fun wasDelivered(id: Long, token: String): Boolean = helper.readableDatabase.rawQuery(

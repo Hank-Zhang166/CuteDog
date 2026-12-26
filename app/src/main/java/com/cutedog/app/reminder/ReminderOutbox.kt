@@ -18,9 +18,7 @@ internal class ReminderOutbox(private val context: Context) {
     private val repository = ReminderRepository(context)
     private val manager = context.getSystemService(NotificationManager::class.java)
 
-    fun retryPending(): Int = synchronized(deliveryLock) { retryPendingLocked() }
-
-    private fun retryPendingLocked(): Int {
+    fun retryPending(automatic: Boolean = false): Int {
         val records = repository.retryableDeliveries()
         if (records.isEmpty()) return 0
         // Surface new occurrences in a visible dog even if notification permission is off.
@@ -30,9 +28,25 @@ internal class ReminderOutbox(private val context: Context) {
                 dogReminders.offer(DogReminder(task.reminderId, task.dueAt, task.token, task.title))
             }
         }
-        manager.createNotificationChannel(NotificationChannel(ReminderReceiver.CHANNEL_ID, "事项提醒", NotificationManager.IMPORTANCE_HIGH).apply {
-            description = "备忘事项到期、提前与稍后提醒"; lockscreenVisibility = Notification.VISIBILITY_PRIVATE
-        })
+        val now = System.currentTimeMillis()
+        val ready = records.filter { record ->
+            record.status != "failed" || !automatic ||
+                ReminderRetry.retryAt(record.status, record.attempts, record.lastAttemptAt)?.let { it <= now } == true
+        }
+        if (ready.isEmpty()) return 0
+        try {
+            manager.createNotificationChannel(NotificationChannel(ReminderReceiver.CHANNEL_ID, "事项提醒", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "备忘事项到期、提前与稍后提醒"; lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            })
+        } catch (_: RuntimeException) {
+            ready.filter { it.status != "blocked" }
+                .forEach { record ->
+                    repository.beginDeliveryAttempt(record)
+                    repository.updateDelivery(record.reminderId, record.token, "failed", "系统通知暂时不可用，请稍后重试")
+                    traceDelivery("failed", record.reminderId, record.dueAt)
+                }
+            return 0
+        }
         val blockedReason = when {
             Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> "通知权限尚未授予，授权后会补发"
             !manager.areNotificationsEnabled() -> "应用通知已关闭，开启后会补发"
@@ -40,12 +54,12 @@ internal class ReminderOutbox(private val context: Context) {
             else -> null
         }
         if (blockedReason != null) {
-            records.forEach { repository.updateDelivery(it.reminderId, it.token, "blocked", blockedReason) }
+            records.filter { it.status != "blocked" || it.reason != blockedReason }.forEach {
+                repository.updateDelivery(it.reminderId, it.token, "blocked", blockedReason)
+                traceDelivery("blocked", it.reminderId, it.dueAt)
+            }
             return 0
         }
-        val now = System.currentTimeMillis()
-        val ready = records.filter { it.status != "failed" || now - it.lastAttemptAt >= 60_000 }
-        if (ready.isEmpty()) return 0
         if (ready.size > 3) return sendSummary(ready)
         var sent = 0
         ready.forEach { record ->
@@ -59,10 +73,13 @@ internal class ReminderOutbox(private val context: Context) {
                     return@forEach
                 }
                 repository.updateDelivery(record.reminderId, record.token, "sent")
+                traceDelivery("notified", record.reminderId, record.dueAt)
                 sent++
             } catch (_: SecurityException) {
+                traceDelivery("blocked", record.reminderId, record.dueAt)
                 repository.updateDelivery(record.reminderId, record.token, "blocked", "通知权限在投递时被撤销，授权后会补发")
             } catch (_: RuntimeException) {
+                traceDelivery("failed", record.reminderId, record.dueAt)
                 repository.updateDelivery(record.reminderId, record.token, "failed", "系统暂时无法显示通知，请稍后重试")
             }
         }
@@ -101,7 +118,9 @@ internal class ReminderOutbox(private val context: Context) {
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val open = PendingIntent.getActivity(context, 0, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun action(action: String) = PendingIntent.getBroadcast(context, 0,
-            ReminderScheduler.intent(context, record.reminderId, action)
+            ReminderScheduler.intent(context, record.reminderId, action).apply {
+                data = data!!.buildUpon().appendPath(record.token).build()
+            }
                 .putExtra(ReminderScheduler.EXTRA_OCCURRENCE, record.dueAt).putExtra(ReminderScheduler.EXTRA_TOKEN, record.token),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(context, ReminderReceiver.CHANNEL_ID).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
@@ -116,7 +135,6 @@ internal class ReminderOutbox(private val context: Context) {
             .addAction(Notification.Action.Builder(null, "关闭", action(ReminderScheduler.ACTION_DISMISS)).build()).build()
     }
 
-    companion object { private val deliveryLock = Any() }
 
     private fun displayTime(timestamp: Long): String = Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))

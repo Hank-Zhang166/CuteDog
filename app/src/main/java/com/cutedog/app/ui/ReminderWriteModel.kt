@@ -34,11 +34,11 @@ class ReminderWriteModel : ViewModel() {
                     val repository = ReminderRepository(application)
                     val id = repository.save(item)
                     savedId = id
-                    repository.get(id) ?: item.copy(id = id)
+                    // Do not suspend between committing a row and registering its alarm.
+                    (repository.get(id) ?: item.copy(id = id)).also { ReminderScheduler(application).schedule(it) }
                 }
                 savedId = saved.id
                 committedDrafts = (committedDrafts + (draftToken to savedId)).entries.toList().takeLast(32).associate { it.toPair() }
-                withContext(Dispatchers.IO) { ReminderScheduler(application).schedule(saved) }
                 result = Result(item.id, savedId, "事项已保存。可在小狗设置中检查提醒权限。", draftToken)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (e: Exception) {
