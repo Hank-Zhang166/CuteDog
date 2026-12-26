@@ -39,6 +39,21 @@ class SmokeBoundaryTests(unittest.TestCase):
         self.assertEqual([dumps[-1]], reads)
         self.assertEqual(dumps, removed)
 
+    def test_deleting_the_only_memo_requires_total_zero_and_absent_title(self):
+        device = smoke.Device("emulator-5554", Path("."))
+        def observe(*labels):
+            root = ET.Element("hierarchy")
+            for label in labels:
+                ET.SubElement(root, "node", text=label)
+            device.tree = lambda: root
+            with mock.patch.object(smoke.time, "monotonic", side_effect=range(0, 500, 20)), mock.patch.object(smoke.time, "sleep"):
+                device.verify_empty_memo("test item")
+        observe("待办", "随手记下第一件事")
+        with self.assertRaises(AssertionError):
+            observe("待办", "这里还很清爽", "已完成 1 / 1")
+        with self.assertRaises(AssertionError):
+            observe("随手记下第一件事", "test item")
+
     def test_reminder_labels_support_upgrade_and_current_navigation(self):
         device = smoke.Device("emulator-5554", Path("."))
         for tab, label in (("事项", "＋ 新建"), ("备忘录", "新建"), ("日常", "新建")):
@@ -208,8 +223,10 @@ class SmokeBoundaryTests(unittest.TestCase):
             output = root / "evidence"
             argv = ["device-smoke.py", "--apk", str(apk), "--expected-sha256", smoke.file_sha256(apk),
                     "--source-commit", "a" * 40, "--disposable", "--output", str(output)]
-            with mock.patch.object(smoke, "Device", Existing), mock.patch.object(sys, "argv", argv):
+            with mock.patch.object(smoke, "Device", Existing), mock.patch.object(sys, "argv", argv), \
+                    mock.patch("builtins.print") as output_line:
                 self.assertEqual(1, smoke.main())
+                self.assertIn("Refusing an existing CuteDog installation", str(output_line.call_args_list))
             report = json.loads((output / "assertions.json").read_text())
             self.assertEqual(1, report["failed"])
             self.assertIn("capture_skipped", report["assertions"][0])

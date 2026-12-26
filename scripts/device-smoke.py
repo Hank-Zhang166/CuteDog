@@ -148,6 +148,12 @@ class Device:
                 text = "备忘录"
         self.tap_node(self.wait_text(text))
 
+    def verify_empty_memo(self, title):
+        # The default list shows DailyProgress(total == 0). The filtered
+        # empty-state label can also appear with completed records still in the DB.
+        self.wait_text("随手记下第一件事")
+        self.wait_text(title, present=False)
+
     def scroll_to(self, text):
         for _ in range(7):
             tree = self.tree()
@@ -543,8 +549,7 @@ def main():
         device.tap(upgrade_title)
         device.scroll_to("删除这件事项")
         device.tap("删除")
-        device.wait_text(upgrade_title, present=False)
-        device.wait_text("这里还很清爽")
+        device.verify_empty_memo(upgrade_title)
         return result
 
     def tabs():
@@ -593,8 +598,7 @@ def main():
         device.tap("Device check updated")
         device.scroll_to("删除这件事项")
         device.tap("删除")
-        device.wait_text("这里还很清爽")
-        device.wait_text("Device check updated", present=False)
+        device.verify_empty_memo("Device check updated")
         return {"created_via_ui": True, "persisted_after_force_stop": True, "edited_via_ui": True,
                 "completed_and_undone": True, "deleted_via_ui": True, "screenshots": [editor, persisted, complete]}
 
