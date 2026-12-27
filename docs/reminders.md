@@ -25,7 +25,18 @@
 
 深度休眠场景要求送达时仍处于 `IDLE`，且数据库中的首次发送尝试在到期后 120 秒内。若依靠补查才送达，主闹钟验收仍计失败。660 秒是采集迟到和故障信息的观察窗口。应用调试日志只记录阶段、编号和时间，不包含标题及内容。验收中的延迟指开始向系统提交通知的延迟，不衡量用户看到横幅的时间。
 
-GitHub Actions 运行摘要包含各场景结果、失败阶段与耗时。详细证据内的 `ci-summary.json` 和 `host/**/summary.json` 可核对提交、APK 摘要、权限、主闹钟、补查、广播和实际通知。读取日志不可用时会标明来源未确认。模拟器能验证强制进入的系统休眠，不代表真机整夜待机或用户强行停止后的行为。
+在[本机专用模拟器](../scripts/README.md#核对-android-15-测试机)上运行。此处沿用已核对的 `$serial`、`$adb` 和同一提交构建出的预览版 APK、测试 APK。先结束界面测试，整个恢复过程独占这台模拟器。
+
+```powershell
+$source = git rev-parse HEAD
+python scripts/system-recovery-validation.py run --disposable --serial $serial --adb $adb `
+  --package com.cutedog.app.motionpreview --source-commit $source `
+  --apk app/build/outputs/apk/debug/app-debug.apk `
+  --test-apk app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk `
+  --output artifacts/system-recovery
+```
+
+检查本机输出目录下本轮的 `summary.json`，按场景核对权限、主闹钟、补查、广播、实际通知与环境恢复情况。主机意外中断后查看 `recovery-state.json`，检查尚未恢复的设置。读取日志失败时保留「来源未确认」。强制进入系统休眠的结果只覆盖该模拟器和这次请求，实际手机整夜待机仍会受厂商省电策略影响。
 
 ## 时间与重复规则
 
@@ -85,8 +96,8 @@ scheduler.restoreAll()
 
 `com.cutedog.app.REMINDER_EVENT` 是限制到当前包的广播，携带 `reminder_id`、`title`、`message`。`com.cutedog.app.REMINDERS_CHANGED` 通知可见页面刷新。两个事件都不应让其他应用注册导出接收器。
 
-## 测试与待验收项
+## 本机回归范围
 
 提醒相关测试分为宿主脚本自检、JVM 单元测试和 Android 15 设备测试。设备测试覆盖真实 SQLite CRUD、幂等/并发、稍后提醒、精确授权降级、真实闹钟→通知→通知按钮、通知拒绝后的持久化、恢复后实际投递与去重、积压摘要、原子备份合并/替换撤销、v1→v2迁移和1000条原生SQLite事务写入/索引读取性能。权限相关测试在前置条件不满足时明确跳过，需由宿主分别安排拒绝与允许权限阶段；不能在仪器进程内撤权导致测试进程被杀。
 
-执行结果以根目录测试报告及本次 Gradle XML 为准，测试源码存在不等于已通过。设备上的通知触发时间、重启、强行停止、Doze、锁屏、通知按钮及各厂商后台策略需要单独验收。Android 15 验收还需覆盖拒绝/撤销通知权限、拒绝/撤销精确闹钟权限、31 日月度重复、夏令时跨越、提前提醒和重复事项稍后提醒。
+以本轮本机设备日志和测试 XML 记录各项结果。设备上的通知触发时间、重启、强行停止、Doze、锁屏、通知按钮及各厂商后台策略需要单独验收。Android 15 验收还需覆盖拒绝/撤销通知权限、拒绝/撤销精确闹钟权限、31 日月度重复、夏令时跨越、提前提醒和重复事项稍后提醒。

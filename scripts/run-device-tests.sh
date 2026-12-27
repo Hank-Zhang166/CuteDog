@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Real current-source Android tests. This script never targets a physical or shared device.
 set -Eeuo pipefail
+export PYTHONUTF8=1
+python_cmd=python3
+gradle_cmd=./gradlew
+if [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then
+  python_cmd=python
+fi
 
 usage() {
   echo 'Usage: scripts/run-device-tests.sh --disposable --output DIR [--serial emulator-N]'
@@ -23,20 +29,21 @@ done
 [[ -n "$output" ]] || { usage >&2; exit 2; }
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$repo"
-output="$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve())' "$output")"
+if [[ "$python_cmd" == python && -f ./gradlew.bat ]]; then gradle_cmd=./gradlew.bat; fi
+output="$("$python_cmd" -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_posix(),end="")' "$output")"
 mkdir -p "$output"
 export CUTEDOG_EVIDENCE_DIR="$output"
-python3 - "$output" <<'PY'
-import datetime,hashlib,json,os,subprocess,sys
+"$python_cmd" - "$output" <<'PY'
+import datetime,hashlib,json,subprocess,sys
 from pathlib import Path
 root=Path(sys.argv[1]); path=root/'summary.json'
 if not path.exists():
     metadata={'schemaVersion':1,'sourceCommit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),
-              'runId':os.environ.get('GITHUB_RUN_ID'),'runAttempt':os.environ.get('GITHUB_RUN_ATTEMPT'),
-              'requestedApi':os.environ.get('TEST_API_LEVEL'),'startedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              'runId':'local','runAttempt':1,
+              'requestedApi':35,'startedAt':datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'overallStatus':'not_run','phases':{},'note':'No passing result is inferred from setup or APK installation.'}
     metadata['sourceDirty']=bool(subprocess.check_output(['git','status','--porcelain'],text=True).strip())
-    names=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard','-z','--','app/src','app/build.gradle.kts','build.gradle.kts','settings.gradle.kts','gradle.properties','gradle','gradlew','scripts/run-device-tests.sh','.github/workflows/android.yml']).decode().split('\0')
+    names=subprocess.check_output(['git','ls-files','--cached','--others','--exclude-standard','-z','--','app/src','app/build.gradle.kts','build.gradle.kts','settings.gradle.kts','gradle.properties','gradle','gradlew','gradlew.bat','scripts/run-device-tests.sh','scripts/run-device-validation.sh']).decode().split('\0')
     digest=hashlib.sha256()
     for name in sorted(set(filter(None,names))):
         file=Path(name)
@@ -56,17 +63,17 @@ if "$initialize_only"; then exit 0; fi
 "$disposable" || { echo 'Refusing permission changes without --disposable on an isolated emulator.' >&2; exit 2; }
 command -v adb >/dev/null
 if [[ -z "$serial" ]]; then
-  serial="$(adb devices | awk '$1 ~ /^emulator-[0-9]+$/ && $2 == "device" {print $1}')"
+  serial="$(adb devices | tr -d '\r' | awk '$1 ~ /^emulator-[0-9]+$/ && $2 == "device" {print $1}')"
 fi
 [[ "$serial" =~ ^emulator-[0-9]+$ ]] || { echo 'Select exactly one disposable emulator with --serial; physical devices are refused.' >&2; exit 2; }
-all_devices="$(adb devices | awk 'NR>1 && NF>=2 {print $1}')"
+all_devices="$(adb devices | tr -d '\r' | awk 'NR>1 && NF>=2 {print $1}')"
 [[ "$all_devices" == "$serial" ]] || { echo 'Refusing Gradle installation while any other device is connected.' >&2; exit 2; }
 export ANDROID_SERIAL="$serial"
-adb_cmd() { adb -s "$serial" "$@"; }
+adb_cmd() { MSYS2_ARG_CONV_EXCL='/sdcard/;/data/' adb -s "$serial" "$@"; }
 [[ "$(adb_cmd shell getprop ro.kernel.qemu | tr -d '\r')" == 1 ]] || { echo 'Selected device is not an emulator.' >&2; exit 2; }
 # ANDROID_SERIAL scopes both adb and Gradle/UTP to this one disposable instance.
 api="$(adb_cmd shell getprop ro.build.version.sdk | tr -d '\r')"
-[[ "$api" =~ ^[0-9]+$ ]] || exit 2
+[[ "$api" == 35 ]] || { echo 'Use an Android 15 (API 35) emulator.' >&2; exit 2; }
 package=com.cutedog.app
 notification_before=not_applicable
 microphone_before=denied
@@ -115,19 +122,15 @@ finish() {
     else
       adb_cmd shell pm revoke "$package" android.permission.RECORD_AUDIO >>"$output/permission-restore.log" 2>&1 || permission_restore=failed
     fi
-    if ((api >= 33)); then
-      if [[ "$notification_before" == granted ]]; then
-        adb_cmd shell pm grant "$package" android.permission.POST_NOTIFICATIONS >>"$output/permission-restore.log" 2>&1 || permission_restore=failed
-      else
-        adb_cmd shell pm revoke "$package" android.permission.POST_NOTIFICATIONS >>"$output/permission-restore.log" 2>&1 || permission_restore=failed
-      fi
+    if [[ "$notification_before" == granted ]]; then
+      adb_cmd shell pm grant "$package" android.permission.POST_NOTIFICATIONS >>"$output/permission-restore.log" 2>&1 || permission_restore=failed
+    else
+      adb_cmd shell pm revoke "$package" android.permission.POST_NOTIFICATIONS >>"$output/permission-restore.log" 2>&1 || permission_restore=failed
     fi
-    if ((api >= 31)); then
-      adb_cmd shell cmd appops set "$package" SCHEDULE_EXACT_ALARM "$exact_before" >>"$output/permission-restore.log" 2>&1 || permission_restore=failed
-    fi
+    adb_cmd shell cmd appops set "$package" SCHEDULE_EXACT_ALARM "$exact_before" >>"$output/permission-restore.log" 2>&1 || permission_restore=failed
   fi
   if [[ -n "$staged_apks" && -d "$staged_apks" ]]; then rm -rf -- "$staged_apks"; fi
-  python3 - "$output" "$original_exit" "$permission_restore" <<'PY'
+  "$python_cmd" - "$output" "$original_exit" "$permission_restore" <<'PY'
 import datetime,json,sys
 from pathlib import Path
 path=Path(sys.argv[1])/'summary.json'; value=json.loads(path.read_text())
@@ -146,21 +149,21 @@ trap 'record_failure "$?" "$LINENO"' ERR
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-python3 - "$output" "$serial" "$api" <<'PY'
+"$python_cmd" - "$output" "$serial" "$api" <<'PY'
 import json,sys
 from pathlib import Path
 p=Path(sys.argv[1])/'summary.json';x=json.loads(p.read_text());x.update({'device':sys.argv[2],'api':int(sys.argv[3]),'disposableEmulator':True,'overallStatus':'running'});p.write_text(json.dumps(x,ensure_ascii=False,indent=2)+'\n')
 PY
-# Build/install before the permission snapshot. This CI emulator starts without user data.
+# Build/install before the permission snapshot. Use a dedicated local emulator without user data.
 stage build_install
-if ! ./gradlew --no-daemon :app:installDebug :app:installDebugAndroidTest --console=plain >"$output/install.log" 2>&1; then
+if ! "$gradle_cmd" --no-daemon :app:installDebug :app:installDebugAndroidTest --console=plain >"$output/install.log" 2>&1; then
   tail -80 "$output/install.log"
   exit 1
 fi
 staged_apks="$(mktemp -d "${TMPDIR:-/tmp}/cutedog-tested-apks.XXXXXX")"
 cp app/build/outputs/apk/debug/app-debug.apk "$staged_apks/application.apk"
 cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$staged_apks/instrumentation.apk"
-python3 - "$output" <<'PY'
+"$python_cmd" - "$output" <<'PY'
 import hashlib,json,re,sys
 from pathlib import Path
 root=Path(sys.argv[1]);values={}
@@ -183,15 +186,11 @@ for label,path in [('application','app/build/outputs/apk/debug/app-debug.apk'),(
 PY
 stage snapshot_permissions
 ensure_packages
-microphone_before="$(adb_cmd shell dumpsys package "$package" | python3 -c 'import re,sys; print("granted" if re.search(r"android\.permission\.RECORD_AUDIO: granted=true",sys.stdin.read()) else "denied")')"
-if ((api >= 33)); then
-  notification_before="$(adb_cmd shell dumpsys package "$package" | python3 -c 'import re,sys; text=sys.stdin.read(); print("granted" if re.search(r"android\.permission\.POST_NOTIFICATIONS: granted=true",text) else "denied")')"
-fi
-if ((api >= 31)); then
-  exact_before="$(adb_cmd shell cmd appops get "$package" SCHEDULE_EXACT_ALARM | python3 -c 'import re,sys; text=sys.stdin.read(); match=re.search(r"SCHEDULE_EXACT_ALARM:\s*(allow|ignore|deny|default|foreground)",text); print(match.group(1) if match else "default")')"
-fi
+microphone_before="$(adb_cmd shell dumpsys package "$package" | "$python_cmd" -c 'import re,sys; print("granted" if re.search(r"android\.permission\.RECORD_AUDIO: granted=true",sys.stdin.read()) else "denied",end="")')"
+notification_before="$(adb_cmd shell dumpsys package "$package" | "$python_cmd" -c 'import re,sys; text=sys.stdin.read(); print("granted" if re.search(r"android\.permission\.POST_NOTIFICATIONS: granted=true",text) else "denied",end="")')"
+exact_before="$(adb_cmd shell cmd appops get "$package" SCHEDULE_EXACT_ALARM | "$python_cmd" -c 'import re,sys; text=sys.stdin.read(); match=re.search(r"SCHEDULE_EXACT_ALARM:\s*(allow|ignore|deny|default|foreground)",text); print(match.group(1) if match else "default",end="")')"
 restore_needed=true
-python3 - "$output" "$notification_before" "$exact_before" "$microphone_before" <<'PY'
+"$python_cmd" - "$output" "$notification_before" "$exact_before" "$microphone_before" <<'PY'
 import json,sys
 from pathlib import Path
 (Path(sys.argv[1])/'initial-permissions.json').write_text(json.dumps({'notification':sys.argv[2],'exactAlarmAppOp':sys.argv[3],'microphone':sys.argv[4]},indent=2)+'\n')
@@ -225,12 +224,12 @@ run_phase() {
   # Destructive fixture tests must independently require this contract before touching data.
   args+=("-Pandroid.testInstrumentationRunnerArguments.cuteDogDisposable=true")
   args+=("-Pandroid.testInstrumentationRunnerArguments.cuteDogSourceCommit=$(git rev-parse HEAD)")
-  args+=("-Pandroid.testInstrumentationRunnerArguments.cuteDogRunId=${GITHUB_RUN_ID:-local}")
-  args+=("-Pandroid.testInstrumentationRunnerArguments.cuteDogRunAttempt=${GITHUB_RUN_ATTEMPT:-1}")
+  args+=("-Pandroid.testInstrumentationRunnerArguments.cuteDogRunId=local")
+  args+=("-Pandroid.testInstrumentationRunnerArguments.cuteDogRunAttempt=1")
   if [[ "$phase" == denied ]]; then args+=("-Pandroid.testInstrumentationRunnerArguments.class=$denied_methods"); fi
   set +e
   stage "${phase}_instrumentation"
-  ./gradlew "${args[@]}" >"$output_phase/gradle.log" 2>&1
+  "$gradle_cmd" "${args[@]}" >"$output_phase/gradle.log" 2>&1
   result_code=$?
   set -e
   stage "${phase}_collect"
@@ -246,7 +245,7 @@ run_phase() {
   if adb_cmd shell test -d "$daily_remote" >"$output_phase/daily-evidence-pull.log" 2>&1; then
     adb_cmd pull "$daily_remote" "$output_phase/daily-evidence" >>"$output_phase/daily-evidence-pull.log" 2>&1 || true
   fi
-  python3 - "$output" "$phase" "$result_code" "$api" "$denied_methods" <<'PY'
+  "$python_cmd" - "$output" "$phase" "$result_code" "$api" "$denied_methods" <<'PY'
 import datetime,hashlib,json,re,shutil,sys,xml.etree.ElementTree as ET
 from pathlib import Path
 root=Path(sys.argv[1]);phase=sys.argv[2];rc=int(sys.argv[3]);api=int(sys.argv[4]);out=root/phase
@@ -267,7 +266,7 @@ for source in Path('app/src/androidTest/java').rglob('*.kt'):
         for method in re.findall(r'@Test(?:\([^)]*\))?\s+fun\s+(\w+)\s*\(',text):
             discovered.add(package.group(1)+'.'+cls.group(1)+'#'+method)
 expected=discovered if phase=='granted' else expected_denied
-expected_skip=expected_denied if phase=='granted' else {name for name in expected_denied if (('ExactAlarm' in name and api<31) or ('Notification' in name and api<33))}
+expected_skip=expected_denied if phase=='granted' else set()
 metadata=json.loads((root/'summary.json').read_text())
 if phase=='granted' and not metadata['legacySpeech']:
     # These five methods start with assumeTrue(BuildConfig.LEGACY_SPEECH).
@@ -318,8 +317,8 @@ PY
 # Grant the mic before the first test, independent of instrumentation ordering.
 stage grant_permissions
 adb_cmd shell pm grant "$package" android.permission.RECORD_AUDIO
-if ((api >= 33)); then adb_cmd shell pm grant "$package" android.permission.POST_NOTIFICATIONS; fi
-if ((api >= 31)); then adb_cmd shell cmd appops set "$package" SCHEDULE_EXACT_ALARM allow; fi
+adb_cmd shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+adb_cmd shell cmd appops set "$package" SCHEDULE_EXACT_ALARM allow
 run_phase granted
 stage revoke_permissions
 # The first instrumentation process has exited before revocation can kill the package.
@@ -327,11 +326,11 @@ stage revoke_permissions
 adb_cmd shell am force-stop "$package"
 adb_cmd shell am force-stop "$package.test"
 adb_cmd shell pm revoke "$package" android.permission.RECORD_AUDIO
-if ((api >= 33)); then adb_cmd shell pm revoke "$package" android.permission.POST_NOTIFICATIONS; fi
-if ((api >= 31)); then adb_cmd shell cmd appops set "$package" SCHEDULE_EXACT_ALARM deny; fi
+adb_cmd shell pm revoke "$package" android.permission.POST_NOTIFICATIONS
+adb_cmd shell cmd appops set "$package" SCHEDULE_EXACT_ALARM deny
 run_phase denied
 stage evaluate_phases
-python3 - "$output" <<'PY'
+"$python_cmd" - "$output" <<'PY'
 import json,sys
 from pathlib import Path
 value=json.loads((Path(sys.argv[1])/'summary.json').read_text())

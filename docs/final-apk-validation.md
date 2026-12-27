@@ -1,11 +1,35 @@
-# 最终 APK 的独立设备验收入口
+# 最终 APK 的本机验收
 
-下列命令说明如何为指定 APK 运行设备验证。[本次设备记录](interaction-review.md)
+使用已签名的待交付 APK，在本机专用 Android 15（API 35）模拟器上检查安装和实际页面。先按[测试机准备说明](../scripts/README.md#核对-android-15-测试机)核对设备，保留同一 PowerShell 会话的 `$serial`、`$adb` 和工具路径。脚本要求所选包此前未安装，应在普通设备测试之前运行。若已有安装，另用干净的专用测试实例，保留已有应用数据。
 
-在 GitHub Actions 打开 `Published APK UI validation`，选择 `Run workflow`。输入最终 APK 的 HTTPS 下载地址 `apk_url`、完整 SHA-256 `apk_sha256` 和构建该版本的 40 位源码提交 `source_commit`。如需验证覆盖升级，同时填写旧版 APK 地址 `baseline_url` 和对应的 `baseline_sha256`。
+## 安装和交互
 
-准备阶段流式下载核对完整字节 SHA、实测签名和 aapt 元数据，对照声明源码的 applicationId/versionCode/versionName/SDK；最终 APK 必须实际包含唯一 `assets/pet3d/manifest.json`。升级基线必须同包名、同签名且实际 versionCode 更低。元数据对应不能证明可复现构建，证据明确保留这个限制。
+示例读取[本地打包](release-process.md#核对待发布的文件)生成的 `$packageDir`。验收下载的 APK 时，换成该文件路径，并使用发布时独立记录的 SHA-256 和实际源码提交。下载文件自身算出的散列值只能用来比对。
 
-设备阶段仅用于显式可丢弃模拟器。实际安装 SHA 另行核对；升级检查创建真实 UI 事项，执行 install -r 后验证保留，不以签名相同代替实际升级。随后仍执行四页、事项生命周期、未配置聊天、悬浮交互以及严格 rig 生命周期 profile。运行结束后，在该次 Actions 运行的 Artifacts 中下载 `published-apk-ui-evidence-<run_id>`，查看截图、断言及原始诊断。
+```powershell
+$info = Get-Content -Raw -Encoding UTF8 (Join-Path $packageDir 'BUILD-INFO.json') | ConvertFrom-Json
+$apk = Join-Path $packageDir $info.file
+$smokeDir = 'artifacts/smoke-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+$smokeArgs = @(
+    '--disposable', '--serial', $serial, '--package', $info.applicationId,
+    '--apk', $apk, '--expected-sha256', $info.sha256,
+    '--source-commit', $info.sourceCommit, '--output', $smokeDir
+)
+python scripts/device-smoke.py @smokeArgs
+```
 
-标准 instrumentation 后的 API35 profile 同样读取 `tested-apks.json`，核对所记录的真实 APK 文件 SHA/字节数，再检查该 APK ZIP。包含角色 manifest 就启用严格 rig 指标；真实安装 base.apk 必须与这份记录一致。缺帧、指标缺失或不连续不能以 legacy/partial 状态返回成功。缓存、暂停时零活动、实际绘制及性能观测标准未降低。模拟器短测不等于物理手机长期功耗、温度或内存泄漏验收。
+脚本比较待安装文件和设备上实际安装的 `base.apk`，记录版本信息。检查 `assertions.json` 中的各项断言、截图与清理状态，失败时结合 `adb-commands.json` 定位。应用的安装、启动、页面、待办和桌宠测试分别判定。请单独验证[语音与旅行交互](interaction-review.md#android-15-检查)、[深度休眠提醒](reminders.md#系统恢复验收)和[性能](performance-validation.md)。
+
+## 覆盖升级
+
+需要验证升级时，在同一轮执行前给 `$smokeArgs` 增加 `--baseline-apk` 和 `--baseline-sha256`，再运行一次脚本即可同时覆盖升级和新版本页面检查。基线需与待验收包具有相同应用 ID、相同签名及较低的 `versionCode`。
+
+例如将基线的本机打包目录设为 `$baselineDir`，用以下命令替换上面的最后一行。
+
+```powershell
+$old = Get-Content -Raw -Encoding UTF8 (Join-Path $baselineDir 'BUILD-INFO.json') | ConvertFrom-Json
+$smokeArgs += @('--baseline-apk', (Join-Path $baselineDir $old.file), '--baseline-sha256', $old.sha256)
+python scripts/device-smoke.py @smokeArgs
+```
+
+脚本先在旧版界面创建测试事项，随后通过 `install -r` 覆盖安装并核对事项是否保留。仅检查签名无法验证数据迁移。每次运行使用新输出目录，结果与 APK 摘要留在本机。

@@ -1,8 +1,10 @@
 # CuteDog
 
-CuteDog 是一只 Android 桌面萨摩耶。可以轻抚、喂零食、投球、提醒待办，也可以按住麦克风聊天或整理日常。当前源码为 **0.2.1-preview.14**，支持 Android 8.0 及以上，使用豆包实时语音。
+CuteDog 是一只 Android 桌面萨摩耶。可以轻抚、喂零食、投球、提醒待办，也可以按住麦克风聊天或整理日常。当前源码为 **0.2.1-preview.14**，使用豆包实时语音，在本机 Android 15 上验收。
 
-[构建当前安装包](#构建) · [下载可独立打开的 Live2D 基础工程](https://github.com/Hank-Zhang166/CuteDog/releases/download/v0.2.1-preview.4/CuteDog-Live2D-project.zip)
+**[下载当前 APK · preview.14](https://github.com/Hank-Zhang166/CuteDog/releases/download/v0.2.1-preview.14/CuteDog-0.2.1-preview.14.apk)** · [最近三个版本](docs/release-process.md#当前下载) · [本机构建](#构建)
+
+这三个预览版使用同一应用 ID `com.cutedog.app.motionpreview`。更新时保留原应用并直接安装新包。若 Android 提示签名不一致，先核对来源和证书，卸载会清空本机记录。
 
 ![萨摩耶站姿](art/live2d/poses/Stand.png)
 
@@ -23,15 +25,17 @@ CuteDog 是一只 Android 桌面萨摩耶。可以轻抚、喂零食、投球、
 
 ## 构建
 
-安装 JDK 17、Android SDK Platform 35、Build-Tools 35.0.0 和 Python 3.11 或以上版本。在 Windows 项目根目录运行以下命令。
+在本机使用仓库自带的 Gradle Wrapper、JDK 17、Android SDK 35 和 Python 3.11 或更新版本。按[本机构建与测试说明](scripts/README.md)配置环境后，从仓库根目录运行以下 PowerShell 命令。
 
 ```powershell
 python -m pip install -r scripts/artwork-requirements.txt
-.\gradlew.bat -I tools/preview/motion-preview.gradle testDebugUnitTest lintDebug assembleDebug
+.\gradlew.bat -I tools/preview/motion-preview.gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 ```
 
-APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。该配置的包名是 `com.cutedog.app.motionpreview`。覆盖升级需使用同一签名。默认 Gradle 配置的包名是 `com.cutedog.app`。[本版设备检查](docs/interaction-review.md)
+预览 APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。省略 `-I` 参数会构建默认包 `com.cutedog.app`，与预览版各自保存数据。设备验收只在本机 Android 15（API 35）专用模拟器上进行。
+
+[验收安装包与覆盖升级](docs/final-apk-validation.md) · [检查深度休眠提醒](docs/reminders.md#系统恢复验收) · [发布与保留规则](docs/release-process.md)
 
 ## 制作资料
 
-[原始设计参考](art/samoyed/) · [Cubism 编辑模型](art/live2d/editor/CuteDog.cmo3) · [Cubism MCP](tools/cubism-mcp/README.md) · [Android 播放资源](app/src/main/assets/pet3d/) · [原始需求](docs/原始需求.md)
+[Live2D 基础工程 ZIP](https://github.com/Hank-Zhang166/CuteDog/releases/download/v0.2.1-preview.4/CuteDog-Live2D-project.zip) · [原始设计参考](art/samoyed/) · [Cubism 编辑模型](art/live2d/editor/CuteDog.cmo3) · [Cubism MCP](tools/cubism-mcp/README.md) · [Android 播放资源](app/src/main/assets/pet3d/) · [原始需求](docs/原始需求.md)

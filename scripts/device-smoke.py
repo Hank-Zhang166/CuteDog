@@ -7,7 +7,6 @@ and screenshots describe this exact APK hash, not later source revisions.
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -422,11 +421,10 @@ def main():
     results = []
     device = Device(args.serial, args.output)
     metadata = {"apk": args.apk.name, "apk_sha256": file_sha256(args.apk),
-                "expected_sha256": args.expected_sha256, "test_source_commit": os.getenv("GITHUB_SHA"),
+                "expected_sha256": args.expected_sha256,
                 "source_commit": args.source_commit, "disposable_emulator": True,
                 "source_binding_note": "Source identity is declared by the release input; installed-byte hashes do not independently prove reproducibility.",
-                "github_run_id": os.getenv("GITHUB_RUN_ID"), "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "github_run_attempt": os.getenv("GITHUB_RUN_ATTEMPT"),
+                "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "scope": "Actual installed APK UI/overlay checks; no remote AI or physical-device performance claim."}
     prepared = False
     original_ops = {}
@@ -459,7 +457,7 @@ def main():
     def prepare():
         nonlocal prepared
         if metadata["apk_sha256"] != args.expected_sha256.lower():
-            raise AssertionError("Downloaded APK does not match the pinned SHA-256")
+            raise AssertionError("Local APK does not match the pinned SHA-256")
         device.adb("wait-for-device")
         if device.adb("shell", "getprop", "ro.kernel.qemu").strip() != "1":
             raise AssertionError("Selected device is not an emulator")
@@ -468,6 +466,8 @@ def main():
         metadata.update(api=device.adb("shell", "getprop", "ro.build.version.sdk").strip(),
                         model=device.adb("shell", "getprop", "ro.product.model").strip(),
                         abi=device.adb("shell", "getprop", "ro.product.cpu.abi").strip())
+        if metadata["api"] != "35":
+            raise AssertionError("Smoke tests require Android 15 (API 35)")
         install_apk = args.baseline_apk or args.apk
         expected = args.baseline_sha256 or args.expected_sha256
         if file_sha256(install_apk) != expected.lower():

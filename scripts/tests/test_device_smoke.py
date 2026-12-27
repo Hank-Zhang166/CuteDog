@@ -125,10 +125,9 @@ class SmokeBoundaryTests(unittest.TestCase):
             self.assertEqual(observed, check["observed"])
             self.assertTrue((output / check["xml"]).is_file())
 
-    def test_package_version_uses_real_archived_api26_and_api35_records(self):
-        for api in (26, 35):
-            raw = (ROOT / f"scripts/tests/fixtures/system-recovery-uid/api{api}-package.stdout.txt").read_text()
-            self.assertEqual({"version_code": 1, "version_name": "0.1.0"}, smoke.package_version(raw))
+    def test_package_version_uses_real_archived_api35_record(self):
+        raw = (ROOT / "scripts/tests/fixtures/system-recovery-uid/api35-package.stdout.txt").read_text()
+        self.assertEqual({"version_code": 1, "version_name": "0.1.0"}, smoke.package_version(raw))
 
     def test_package_version_rejects_missing_target_and_missing_fields(self):
         for raw in ("Package [other.package] (x):\n versionCode=2 versionName=1.0\n",

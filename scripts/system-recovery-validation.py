@@ -147,7 +147,7 @@ def find_fixture_notification(text, seed, package=PACKAGE):
 
 
 def temporary_idle_uids(text):
-    # API26/35 print UID= entries in `dumpsys deviceidle tempwhitelist`.
+    # Android 15 prints UID= entries in `dumpsys deviceidle tempwhitelist`.
     return {int(value) for value in re.findall(r"\bUID=(\d+)\b", text)}
 
 
@@ -270,7 +270,7 @@ def delivery_signals(outputs, seed, package):
 
 
 def record_latency(result, seed, delivery):
-    """Compare device wall times, not CI host time. Neither a log nor a DB write replaces system proof."""
+    """Compare device wall times. Neither a log nor a DB write replaces system proof."""
     notice = result["observation"]
     markers = result["diagnostics"].get("stages", [])
     if "reconciled" in markers:
@@ -863,19 +863,17 @@ class HostBoundaryTests(unittest.TestCase):
             self.assertEqual(len(data), provenance["files"][name]["bytes"])
             self.assertEqual(hashlib.sha256(data).hexdigest(), provenance["files"][name]["sha256"])
             values.append(data.decode("utf-8"))
-        # The original CI ran verbose `id`. This derives unit-test numeric input from
+        # The original capture ran verbose `id`. This derives unit-test numeric input from
         # that real stdout; it does not pretend `id -u` was already run on a device.
         verbose_uid = re.match(r"uid=(\d+)\(", values[1])
         self.assertIsNotNone(verbose_uid)
         return values[0], verbose_uid[1]
 
-    def test_uid_matches_real_api26_and_api35_package_stdout(self):
-        for api, expected, field in ((26, 10077, "userId"), (35, 10209, "appId")):
-            with self.subTest(api=api):
-                package, numeric = self.uid_fixture(api)
-                observed = application_uid_from_outputs(package, numeric + "\n")
-                self.assertEqual(observed["uid"], expected)
-                self.assertEqual(observed["packageFields"], [{"field": field, "value": expected}])
+    def test_uid_matches_real_api35_package_stdout(self):
+        package, numeric = self.uid_fixture(35)
+        observed = application_uid_from_outputs(package, numeric + "\n")
+        self.assertEqual(observed["uid"], 10209)
+        self.assertEqual(observed["packageFields"], [{"field": "appId", "value": 10209}])
 
     def test_uid_ignores_other_package_and_global_uid_fields(self):
         package, numeric = self.uid_fixture(35)
@@ -1156,7 +1154,10 @@ def main():
     execute.add_argument("--test-apk", type=Path, required=True)
     execute.add_argument("--source-commit", required=True)
     execute.add_argument("--output", type=Path, default=REPO / "artifacts/system-recovery")
-    execute.add_argument("--adb", default=shutil.which("adb") or "/workspace/tooling/android-sdk/platform-tools/adb")
+    sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+    adb_name = "adb.exe" if os.name == "nt" else "adb"
+    local_adb = str(Path(sdk) / "platform-tools" / adb_name) if sdk else adb_name
+    execute.add_argument("--adb", default=shutil.which("adb") or local_adb)
     execute.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=list(SCENARIOS))
     execute.add_argument("--seed-delay", type=int, choices=range(20, 181), metavar="20..180", default=60)
     execute.add_argument("--delivery-timeout", type=int, default=660)

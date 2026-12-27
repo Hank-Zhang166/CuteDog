@@ -1,42 +1,95 @@
-# 可复用构建工具
+# 本机构建与测试
 
-构建使用 JDK 17、Android SDK 35、build-tools 35.0.0、NDK 28.2.13676358 和 CMake 3.22.1。Gradle Wrapper 固定为 8.11.1，下载的分发包经过 SHA-256 验证。
+从仓库根目录执行。所有设备测试都在本机专用 Android 15（API 35）模拟器上运行。用一台可丢弃测试机，避开个人手机、真实聊天和个人相册。构建与验收的输出留在本机。
 
-普通开发机（Python 3.11 或以上版本）：
+## Windows 工具链
 
-```sh
-python3 -m pip install -r scripts/artwork-requirements.txt
-./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
-./gradlew connectedDebugAndroidTest # 需要启动的设备或模拟器
+项目使用 JDK 17、Gradle Wrapper 8.11.1、Android Gradle Plugin 8.9.2、Kotlin 与 Compose 编译插件 2.1.20。准备 Android SDK Platform 35、Build-Tools 35.0.0、Platform-Tools、Emulator、API 35 系统镜像，以及 Git 和 Python 3.11 或更新版本。默认语音来自豆包，构建不需要本地语音模型。
+
+在 PowerShell 设置当前进程的环境变量。以下是维护机的路径，其他机器按实际安装位置调整。若已有 `local.properties`，确认 `sdk.dir` 指向同一 SDK。
+
+```powershell
+$env:JAVA_HOME = 'C:\tools\jdk17\jdk-17.0.2'
+$env:ANDROID_HOME = 'C:\tools\android-sdk'
+$env:ANDROID_SDK_ROOT = $env:ANDROID_HOME
+$env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
+$adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
+$emulator = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
+python -m pip install -r scripts/artwork-requirements.txt
 ```
 
-在本项目的 Linux 云工作区：
+## 构建预览版
 
-```sh
-python3 -m pip install -r scripts/artwork-requirements.txt
-python3 scripts/setup-android.py /workspace/tooling
-python3 scripts/cloud-gradle.py --no-daemon testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
-python3 scripts/package-apk.py
+[预览配置](../tools/preview/motion-preview.gradle)同时调整应用 ID、显示名和测试目标。首次构建或依赖缓存不完整时去掉 `--offline`。下面的内存和 Kotlin 参数适用于本机，避免额外启动 Kotlin 编译守护进程。
+
+```powershell
+.\gradlew.bat --offline --no-daemon --max-workers=3 -I tools/preview/motion-preview.gradle `
+  '-Pkotlin.incremental=false' '-Pkotlin.compiler.execution.strategy=in-process' `
+  '-Dorg.gradle.jvmargs=-Xmx2450m -Dfile.encoding=UTF-8' `
+  :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug
+if ($LASTEXITCODE -ne 0) { throw '构建或静态检查失败，请查看本机输出' }
 ```
 
-`setup-android.py` 从官方 HTTPS 下载固定版本 Temurin JDK 17、Android command-line tools 19.0，在解压前验证已核对的 SHA-256；随后使用 sdkmanager 安装官方 SDK 包。工具位于仓库外的 `/workspace/tooling`，不写入系统目录。脚本的 SDK 安装步骤接受所需开发工具的许可证。已安装工具会复用。
+| 输出 | 位置或用途 |
+| --- | --- |
+| 应用 APK | `app/build/outputs/apk/debug/app-debug.apk`，包名 `com.cutedog.app.motionpreview` |
+| 测试 APK | `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`，仅供配套设备测试 |
+| 单元测试与 Lint | `app/build/test-results/testDebugUnitTest/` 和 `app/build/reports/` |
+| 本机打包与签名检查 | [发布说明](../docs/release-process.md) |
 
-`cloud-gradle.py` 把云环境现有代理交给 Java，使用系统维护的 Java CA 信任库，不关闭 TLS 验证、不复制身份令牌、不记录密钥。它还为 Android 和 Gradle 指定可写目录。正常本地开发直接使用 `./gradlew` 即可。
+省略 `-I tools/preview/motion-preview.gradle` 会构建默认包 `com.cutedog.app`。两种配置共用输出路径。切换配置前请将待验收的应用 APK 和测试 APK 成对保存在本机单独目录。
 
-`package-apk.py` 必须在实际构建成功后运行；它使用 `apksigner` 验签及 `aapt` 读取 APK 真实清单，生成 `artifacts/` 下的 APK、SHA-256、构建信息和验签记录。此目录默认忽略，不误提交临时构建数据。测试版使用调试证书，不能视为生产签名版本；不同机器的调试证书可能不同，跨证书安装需要先卸载并会删除本地数据。
+## 核对 Android 15 测试机
 
-GitHub Actions 包含单元测试、Lint、APK 构建，以及 Android 15（API 35）的设备测试。推送 `v*` 标签触发测试版 Release 发布。实际结果见对应工作流运行记录。
+先列出现有 AVD 和连接状态。复用已启动的专用 `CuteDog_API35`。如需独立验证最终 APK 的首次安装，请先阅读[安装与升级验收](../docs/final-apk-validation.md)，在空白测试机上做这一步。
 
-检查已发布的 APK 时，在 Actions 手动运行 `Published APK UI validation`，按[设备验收说明](../docs/final-apk-validation.md)填写下载地址、SHA-256 和源码提交。截图、测试报告和运行日志随该次运行的 Artifacts 提供。
-
-当前小狗的整犬图序、方向与衔接证据由 Cubism 动作工具生成。重建步骤见[动作集成说明](../art/live2d/review2/integration/README.md)。
-
-APK 内置 Qwen3-TTS 0.6B Base、音频编解码器、64 位 CPU 朗读引擎和审阅版小萨的 A 声线参考。CMake 首次构建按固定提交和 SHA-256 获取引擎源码。手机首次朗读会在本机准备内置模型，随后可直接合成新回复。[语音实现说明](../docs/offline-pet-speech.md)
-
-默认的设备验证在单台干净的 64 位测试模拟器上运行。要单独复验语音，可在安装应用与测试 APK 后运行下列命令。动作预览版的测试包名为 `com.cutedog.app.motionpreview.test`。测试使用内置 A 声线合成两句不同的 24 kHz 音频，记录得到首句和次句 PCM 的耗时，并验证播放打断、听写、回环 HTTPS 和跨窗口记录。
-
-```sh
-adb shell am instrument -w \
-  -e class com.cutedog.app.voice.PetSpeechDeviceTest,com.cutedog.app.voice.OfflineVoiceDeviceTest#mandarinAudioToHttpsAndSpokenReply \
-  com.cutedog.app.test/androidx.test.runner.AndroidJUnitRunner
+```powershell
+& $emulator -list-avds
+& $adb devices
 ```
+
+仅在该 AVD 尚未运行时启动它，等待 Android 完成开机。
+
+```powershell
+Start-Process -FilePath $emulator -WindowStyle Hidden -ArgumentList @(
+    '-avd', 'CuteDog_API35', '-no-snapshot', '-no-snapstorage', '-feature', '-QuickbootFileBacked'
+)
+```
+
+测试前只连接一台模拟器。以下检查会取得实际序列号，拒绝其他设备、错误 AVD、非 API 35 系统和未完成开机的实例。
+
+```powershell
+$devices = @(& $adb devices | Where-Object { $_ -and $_ -notmatch '^List of devices attached' })
+if ($devices.Count -ne 1 -or $devices[0] -notmatch '^emulator-\d+\s+device\b') { throw '请检查设备连接' }
+$serial = ($devices[0] -split '\s+')[0]
+$avd = & $adb -s $serial emu avd name | Select-Object -First 1
+$api = & $adb -s $serial shell getprop ro.build.version.sdk
+$boot = & $adb -s $serial shell getprop sys.boot_completed
+if ($avd -ne 'CuteDog_API35' -or $api -ne '35' -or $boot -ne '1') { throw '测试机尚未就绪' }
+$env:ANDROID_SERIAL = $serial
+```
+
+## 运行测试
+
+预览版可以单独检查旅行计划。下例只在上一步核对过的可丢弃模拟器使用，安装两个同批次 APK 并运行真实的页面、存储与长图导出测试。先检查每条安装命令返回 `Success`，再看测试输出中是否有失败或跳过。
+
+```powershell
+& $adb -s $serial install -r -t app/build/outputs/apk/debug/app-debug.apk
+& $adb -s $serial install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+& $adb -s $serial shell am instrument -w -e cuteDogDisposable true `
+  -e class com.cutedog.app.life.TripFlowTest `
+  com.cutedog.app.motionpreview.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+默认包的整套设备测试使用本机 Bash、Python 3 和可访问同一模拟器的 `adb`。可从已配置环境的 PowerShell 启动 Git Bash。Windows 版脚本调用 `python` 和 `gradlew.bat`，其他本机 Bash 环境使用 `python3` 和 `./gradlew`。每次选择新的输出目录。
+
+```bash
+bash scripts/run-device-validation.sh --disposable --output "artifacts/api35-$(date +%Y%m%d-%H%M%S)"
+```
+
+- `run-device-tests.sh` 分开执行已授权和已拒绝权限的测试，保留两阶段结果。撤销授权可能终止进程，两阶段之间由宿主机切换权限。
+- `run-device-validation.sh` 组合上述测试与[悬浮生命周期及性能观测](../docs/performance-validation.md)。查看本轮 `summary.json`、`tested-apks.json` 和 `validation-outcomes.json`，分别确认实际包名、两个授权阶段、跳过原因和性能状态。
+- [系统恢复验证](../docs/reminders.md#系统恢复验收)会触发深度休眠、进程回收、重启和时区变化。独占模拟器运行，避免与其他测试重叠。
+- [动作资源重建](../docs/cubism-motion.md)和[可选的旧版语音构建](../docs/offline-pet-speech.md)均有独立说明。
+
+所有本机检查结束后，仅在本次自行启动了该模拟器的情况下，使用 `& $adb -s $serial emu kill` 退出。

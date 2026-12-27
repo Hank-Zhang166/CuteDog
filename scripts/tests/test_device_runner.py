@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host orchestration regression fixtures; these do NOT execute or validate Android tests.
 
-Runs a copied runner in an isolated temporary Git repository. Fake adb/gradlew deliberately
+Runs a copied runner in an isolated local checkout. Fake adb/gradlew deliberately
 simulate permission state, UTP cleanup, and generated XML so shell failures are reproducible
 without touching a real emulator, APK, Gradle daemon, or the working project's reports.
 """
@@ -14,6 +14,7 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
+BASH = str(Path(shutil.which("git")).resolve().parents[1] / "bin/bash.exe") if os.name == "nt" else "bash"
 SOURCE = """package com.cutedog.app.reminder
 class ReminderPersistenceTest {
     @Test fun normalCase() {}
@@ -98,8 +99,9 @@ assert '--rerun' in args and '--rerun-tasks' not in args
 denied=any(arg.startswith('-Pandroid.testInstrumentationRunnerArguments.class=') for arg in args)
 phase='denied' if denied else 'granted';state['phases'].append(phase)
 assert state['microphone']==('denied' if denied else 'granted')
-if state['api']>=33: assert state['notification']==('denied' if denied else 'granted')
-if state['api']>=31: assert state['exact']==('deny' if denied else 'allow')
+assert state['api']==35
+assert state['notification']==('denied' if denied else 'granted')
+assert state['exact']==('deny' if denied else 'allow')
 failure=os.environ.get('FIXTURE_FAIL_GRANTED')=='1' and not denied
 if os.environ.get('FIXTURE_NO_XML')!='1':
     root=ET.Element('testsuite')
@@ -108,7 +110,7 @@ if os.environ.get('FIXTURE_NO_XML')!='1':
         if denied and not is_denied: continue
         package='com.cutedog.app.daily.' if cls=='DailyInstrumentationTest' else 'com.cutedog.app.reminder.'
         case=ET.SubElement(root,'testcase',classname=package+cls,name=method,time='0.01')
-        if is_denied and (not denied or state['api']==26): ET.SubElement(case,'skipped',message='fixture expected permission phase')
+        if is_denied and not denied: ET.SubElement(case,'skipped',message='fixture expected permission phase')
         elif failure and method=='normalCase': ET.SubElement(case,'failure',message='fixture business assertion failure')
     if not denied:
         for cls,method,legacy_only in state['voice_cases']:
@@ -128,6 +130,9 @@ class DeviceRunnerHostTest(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix='cutedog-host-fixture-')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
+        # Reuse the local object store without a checkout, download, or fixture commit.
+        subprocess.run(['git', 'clone', '--local', '--no-checkout', '--shared', '--quiet',
+                        str(REPO), str(self.root)], check=True)
         (self.root / 'scripts').mkdir()
         shutil.copy2(REPO / 'scripts/run-device-tests.sh', self.root / 'scripts/run-device-tests.sh')
         source = self.root / 'app/src/androidTest/java'
@@ -142,12 +147,10 @@ class DeviceRunnerHostTest(unittest.TestCase):
         (self.root / 'bin').mkdir()
         for name, body in [('bin/adb', ADB), ('gradlew', GRADLE)]:
             path = self.root / name
-            path.write_text(body)
+            if os.name == 'nt':
+                body = body.replace('#!/usr/bin/env python3', '#!/usr/bin/env python')
+            path.write_bytes(body.encode('utf-8'))
             path.chmod(0o755)
-        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
-        subprocess.run(['git', '-C', str(self.root), 'add', '.'], check=True)
-        subprocess.run(['git', '-C', str(self.root), '-c', 'user.name=Host Fixture', '-c',
-                        'user.email=fixture@example.invalid', 'commit', '-qm', 'explicit host fixture'], check=True)
 
     def run_fixture(self, api, microphone='denied', **flags):
         initial = {'api': api, 'installed': [], 'notification': 'denied', 'microphone': microphone, 'exact': 'default',
@@ -155,19 +158,22 @@ class DeviceRunnerHostTest(unittest.TestCase):
         (self.root / 'device-state.json').write_text(json.dumps(initial))
         env = dict(os.environ, PATH=str(self.root / 'bin') + os.pathsep + os.environ['PATH'], ANDROID_SERIAL='')
         env.update(flags)
-        result = subprocess.run(['bash', 'scripts/run-device-tests.sh', '--disposable', '--output', 'evidence'],
+        command = ('export PATH="$PWD/bin:$PATH"; [[ $(command -v adb) == "$PWD/bin/adb" ]] || exit 99; '
+                   'exec bash scripts/run-device-tests.sh --disposable --output evidence')
+        result = subprocess.run([BASH, '-c', command],
                                 cwd=self.root, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                timeout=30)
+                                timeout=60)
+        self.assertTrue((self.root / 'evidence/summary.json').exists(), result.stdout)
         summary = json.loads((self.root / 'evidence/summary.json').read_text())
         state = json.loads((self.root / 'device-state.json').read_text())
         return result, summary, state
 
-    def test_api26_optional_logcat_clear_failure_does_not_suppress_either_phase(self):
-        result, summary, state = self.run_fixture(26, FIXTURE_LOGCAT_CLEAR_FAIL='1')
+    def test_optional_logcat_clear_failure_does_not_suppress_either_phase(self):
+        result, summary, state = self.run_fixture(35, FIXTURE_LOGCAT_CLEAR_FAIL='1')
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertEqual(state['phases'], ['granted', 'denied'])
-        self.assertEqual(summary['phases']['denied']['counts']['skipped'], 3)
-        self.assertEqual(summary['phases']['denied']['counts']['passed'], 0)
+        self.assertEqual(summary['phases']['denied']['counts']['skipped'], 0)
+        self.assertEqual(summary['phases']['denied']['counts']['passed'], 3)
         self.assertEqual((self.root / 'evidence/granted/logcat-clear-exit-code.txt').read_text().strip(), '1')
 
     def test_api35_grant_revoke_and_restore_preserve_exactly_two_phase_results(self):
@@ -230,7 +236,7 @@ class DeviceRunnerHostTest(unittest.TestCase):
         self.assertEqual(summary['permissionRestore'], 'restored')
 
     def test_zero_xml_cannot_pass_even_when_gradle_returns_zero(self):
-        result, summary, state = self.run_fixture(26, FIXTURE_NO_XML='1')
+        result, summary, state = self.run_fixture(35, FIXTURE_NO_XML='1')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(state['phases'], ['granted', 'denied'])
         self.assertEqual(summary['phases']['granted']['counts']['total'], 0)
@@ -244,36 +250,41 @@ class DeviceRunnerHostTest(unittest.TestCase):
 
 
 class ValidationWrapperHostTest(unittest.TestCase):
-    def run_wrapper(self, api, test_rc, profile_rc):
+    def run_wrapper(self, test_rc, profile_rc, installed=True):
         with tempfile.TemporaryDirectory(prefix='cutedog-wrapper-fixture-') as directory:
             root = Path(directory)
             (root / 'scripts').mkdir()
             shutil.copy2(REPO / 'scripts/run-device-validation.sh', root / 'scripts/run-device-validation.sh')
             runner = root / 'scripts/run-device-tests.sh'
-            runner.write_text('#!/bin/sh\nexit '+str(test_rc)+'\n')
+            script = 'mkdir -p output\n'
+            if installed:
+                script += 'echo "{}" > output/tested-apks.json\n'
+                script += """echo '{"api":35,"device":"emulator-5566","sourceCommit":"local"}' > output/summary.json\n"""
+            runner.write_bytes((script + 'exit '+str(test_rc)+'\n').encode())
             runner.chmod(0o755)
-            (root / 'scripts/profile-device.py').write_text('raise SystemExit('+str(profile_rc)+')\n')
-            env = dict(os.environ, TEST_API_LEVEL=str(api), RUNNER_TEMP=str(root / 'output'))
-            result = subprocess.run(['bash', 'scripts/run-device-validation.sh'], cwd=root, env=env,
+            (root / 'scripts/profile-device.py').write_text(
+                "import sys\nassert sys.argv[sys.argv.index('--serial') + 1] == 'emulator-5566'\n"
+                'raise SystemExit('+str(profile_rc)+')\n')
+            result = subprocess.run([BASH, 'scripts/run-device-validation.sh', '--disposable', '--output', 'output'], cwd=root,
                                     text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=10)
-            summary = json.loads((root / 'output/instrumentation-evidence/validation-outcomes.json').read_text())
+            summary = json.loads((root / 'output/validation-outcomes.json').read_text())
             return result.returncode, summary
 
     def test_api35_instrumentation_failure_still_executes_profile_and_preserves_both_codes(self):
-        code, summary = self.run_wrapper(35, 17, 23)
+        code, summary = self.run_wrapper(17, 23)
         self.assertEqual(code, 17)
         self.assertEqual(summary['instrumentationExitCode'], 17)
         self.assertEqual(summary['performanceExitCode'], 23)
 
     def test_profile_lifecycle_failure_cannot_be_hidden_by_passing_instrumentation(self):
-        code, summary = self.run_wrapper(35, 0, 23)
+        code, summary = self.run_wrapper(0, 23)
         self.assertEqual(code, 23)
         self.assertEqual(summary['status'], 'failed')
 
-    def test_api26_does_not_misreport_profile_as_executed(self):
-        code, summary = self.run_wrapper(26, 0, 23)
-        self.assertEqual(code, 0)
-        self.assertEqual(summary['performanceExecution'], 'not_applicable')
+    def test_missing_installation_skips_profiling_and_preserves_the_failure(self):
+        code, summary = self.run_wrapper(2, 23, installed=False)
+        self.assertEqual(code, 2)
+        self.assertEqual(summary['performanceExecution'], 'not_run')
         self.assertIsNone(summary['performanceExitCode'])
 
 

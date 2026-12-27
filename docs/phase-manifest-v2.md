@@ -2,7 +2,7 @@
 
 相位退出桥让循环从指定帧平滑回到可进入下一动作的姿态。当前清单包含 49 条相位桥。下文约定路径、连续状态和帧摘要的校验格式。
 
-生产 `FrameClipPlayer` 使用代码内 `ReleasedArtwork.REQUIRED_ACTIONS` 的 29 项本轮发行清单作为硬门槛，包含 walk↔trot↔run 全部获准变速桥及真实 play_ball/treat/hop；不接受 manifest 自报必需 ID。原 `ClipManifest.REQUIRED_ACTIONS` 的完整目标集合保留，普通测试或调用默认仍使用它。额外内部桥和普通片段也必须通过所有结构、姿态、可达性、位移与文件摘要规则。
+生产播放器 `FrameClipPlayer` 依据 [ReleasedArtwork.REQUIRED_ACTIONS](../app/src/main/java/com/cutedog/app/pet/animation/ReleasedArtwork.kt) 检查动作。它在 `ClipManifest.REQUIRED_ACTIONS` 的基础上增加了走路与慢跑的变速衔接、追球、起跳及方向变体等片段。普通片段与内部桥都要通过结构、姿态、可达性、位移与文件摘要规则。
 
 ## 字段
 

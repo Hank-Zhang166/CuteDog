@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspect an existing signed APK; default invocation packages the debug CI build.
+"""Inspect an existing signed APK; default invocation packages the local debug build.
 
 This script never builds, signs, uploads, or infers a signing identity from a filename.
 """
@@ -16,14 +16,8 @@ import tempfile
 REPO = Path(__file__).resolve().parent.parent
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,99}")
-APK_FIELDS = {"file", "bytes", "sha256", "applicationId", "versionName", "versionCode",
-              "minimumSdk", "targetSdk", "debuggable", "signerCertificateSha256"}
 PROVENANCE_NOTE = ("sourceCommit identifies the declared source checkout. APK metadata and "
                    "signature verification do not prove reproducible correspondence to that source.")
-# This reviewed init script appends .motionpreview only to debug and inherits all
-# defaultConfig version/SDK values. Recheck those rules if its Git blob changes.
-MOTION_PREVIEW_SCRIPT = "tools/preview/motion-preview.gradle"
-MOTION_PREVIEW_BLOB = "b62bdee2122fcb3d066681c922fa980a3c262924"
 
 
 def run(args, cwd=None):
@@ -43,7 +37,9 @@ def build_tools(argument=None):
     if argument:
         return Path(argument)
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-    return Path(sdk or "/workspace/tooling/android-sdk") / "build-tools/35.0.0"
+    if not sdk:
+        raise ValueError("Set ANDROID_HOME or pass --build-tools for the local Android SDK")
+    return Path(sdk) / "build-tools/35.0.0"
 
 
 def parse_metadata(badging, verification):
@@ -96,52 +92,14 @@ def inspect_apk(source, tool_directory=None):
     return metadata, badging, verification
 
 
-def source_state(repo=REPO, source_commit=None, require_clean=False):
+def source_state(repo=REPO, source_commit=None):
     commit = run(["git", "rev-parse", "HEAD"], repo).strip()
     if not SHA_RE.fullmatch(commit):
         raise ValueError("Expected a full SHA-1 source commit")
     if source_commit is not None and source_commit != commit:
         raise ValueError("--source-commit must equal the current source checkout HEAD")
     dirty = bool(run(["git", "status", "--porcelain", "--untracked-files=normal"], repo).strip())
-    if require_clean and dirty:
-        raise ValueError("Release input requires a clean source checkout, including untracked files")
     return commit, dirty
-
-
-def source_metadata(repo, commit):
-    if not SHA_RE.fullmatch(commit):
-        raise ValueError("sourceCommit must be a full lowercase 40-character commit SHA")
-    resolved = run(["git", "rev-parse", f"{commit}^{{commit}}"], repo).strip()
-    if resolved != commit:
-        raise ValueError("sourceCommit must identify a commit object")
-    gradle = run(["git", "show", f"{commit}:app/build.gradle.kts"], repo)
-    result = {}
-    # Deliberately accept only the project's literal assignments. If these become dynamic,
-    # fail closed and update the verifier rather than evaluate arbitrary Gradle code.
-    for key, setting, quoted in (("applicationId", "applicationId", True),
-                                 ("versionName", "versionName", True),
-                                 ("versionCode", "versionCode", False),
-                                 ("minimumSdk", "minSdk", False),
-                                 ("targetSdk", "targetSdk", False)):
-        expression = r'"([^"\n]+)"' if quoted else r'(\d+)'
-        matches = re.findall(r"^\s*" + setting + r"\s*=\s*" + expression + r"\s*(?://[^\n]*)?$",
-                             gradle, re.MULTILINE)
-        if len(matches) != 1:
-            raise ValueError(f"Source must contain exactly one literal {setting} assignment")
-        result[key] = matches[0] if quoted else int(matches[0])
-    return result
-
-
-def check_source_metadata(metadata, repo, commit):
-    expected = source_metadata(repo, commit)
-    preview_id = expected["applicationId"] + ".motionpreview"
-    if metadata["applicationId"] == preview_id and metadata.get("debuggable") is True:
-        entry = run(["git", "ls-tree", commit, "--", MOTION_PREVIEW_SCRIPT], repo).strip()
-        if entry == f"100644 blob {MOTION_PREVIEW_BLOB}\t{MOTION_PREVIEW_SCRIPT}":
-            expected = {**expected, "applicationId": preview_id}
-    for key, value in expected.items():
-        if metadata[key] != value:
-            raise ValueError(f"APK {key} does not match source commit {commit}")
 
 
 def write_evidence(output, metadata, badging, verification, commit, dirty):

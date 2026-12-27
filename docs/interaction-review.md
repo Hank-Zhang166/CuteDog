@@ -44,12 +44,14 @@ Android 15 点「保存到相册」后，在相册的 CuteDog 目录查看 PNG�
 
 ## 动作与设备验收
 
-审片后保留了原计划 59 项中的 56 项。日常移动为走路和慢跑。追球左右两向及玩球的帧、节奏和位移有独立回归检查。最终资源包含 81 个普通、方向及连接片段，另有 49 条相位退出桥。[动作清单与制作方法](../art/live2d/review2/integration/README.md)
+当前保留 56 项动作。日常移动为走路和慢跑。追球左右两向及玩球的帧、节奏和位移有独立回归检查。最终资源包含 81 个普通、方向及连接片段，另有 49 条相位退出桥。[动作清单与制作方法](../art/live2d/review2/integration/README.md)
 
 ## Android 15 检查
 
-- 从 CuteDog 切到拨号界面和桌面，检查小狗都可见。验证 10 秒空闲探头、向外推住 0.3 秒和单击跳出。另检查锁屏、解锁和撤回悬浮窗权限。
+按[本机测试说明](../scripts/README.md#运行测试)在专用 API 35 模拟器上核对以下场景。
 
+- 从 CuteDog 切到拨号界面和桌面，检查小狗都可见。验证 10 秒空闲探头、向外推住 0.3 秒和单击跳出。另检查锁屏、解锁和撤回悬浮窗权限。
 - 在竖屏桌面双击小狗，检查 10 个动作与两个聊天入口的触控区域。点喂食后接着投球，再点桌面空白处收起面板。横屏和大字号下可以滚动。
 - 录音、回放和聊天时检查面板外的桌面仍可见。核对语音识别文字和回答是否出现在最新消息处。自动化用例使用模拟语音服务，不消耗个人账户额度。
 - 查看备忘录里的提醒时间和事件时间是否分别正确。打开时间滚轮、位置记录页与菜品候选，核对操作后再回到首页。设备用例见 [ReviewedPetDeviceTest](../app/src/androidTest/java/com/cutedog/app/ui/ReviewedPetDeviceTest.kt) 与 [DailyUiFlowTest](../app/src/androidTest/java/com/cutedog/app/daily/DailyUiFlowTest.kt)。
+- 在旅行计划核对滚轮起止时间、并排截图、下次打开时的图片和多个日期。导出整趟带图和当天纯文字两张 PNG，对照行程顺序、备注、截图末尾与相册保存位置。自动化覆盖见 [TripFlowTest](../app/src/androidTest/java/com/cutedog/app/life/TripFlowTest.kt)。

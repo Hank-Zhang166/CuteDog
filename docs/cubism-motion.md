@@ -2,23 +2,11 @@
 
 本页说明完整库中基础模型的烘焙步骤。整合后续头部、步态和护理动作的操作见[完整动作库说明](../art/live2d/review2/integration/README.md)。
 
-这是可独立构建的 Android 源码。角色使用 Live2D Cubism 模型和 24 fps 动作。烘焙工具逐帧求解模型，Android 的首页预览与桌宠悬浮窗共用透明 WebP 播放器。这个制作阶段生成 29 个基础片段、30 个内部衔接片段。
+这是可独立构建的 Android 源码。角色使用 Live2D Cubism 模型和 24 fps 动作。烘焙工具逐帧求解模型，Android 端由桌宠悬浮窗播放透明 WebP 帧。这个制作阶段生成 29 个基础片段、30 个内部衔接片段。
 
 ## 构建
 
-安装 JDK 17、Android SDK Platform 35 与 Build-Tools 35.0.0。将 `JAVA_HOME`、`ANDROID_HOME` 指向本机工具链。在解压目录中运行以下 PowerShell 命令。
-
-```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug
-```
-
-普通调试版的应用 ID 是 `com.cutedog.app`。APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。覆盖已有安装时需要沿用其签名。
-
-如需和旧版并存，使用下列构建命令。此配置生成 `com.cutedog.app.motionpreview`，显示名为「CuteDog 动作预览」，使用独立的应用数据空间。
-
-```powershell
-.\gradlew.bat -I tools/preview/motion-preview.gradle testDebugUnitTest assembleDebug
-```
+现成的播放资源已随源码保存。构建 APK 只需按[本机工具链说明](../scripts/README.md)执行，预览版使用 `tools/preview/motion-preview.gradle`。模型或动作有修改时才需要运行下方烘焙步骤。
 
 ## 角色与动作源文件
 

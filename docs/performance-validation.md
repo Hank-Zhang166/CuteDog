@@ -1,6 +1,6 @@
 # 设备性能与悬浮生命周期验证
 
-`scripts/profile-device.py` 在已经安装 APK 的 Android 设备上执行真实观测。脚本不编译、不安装、不清空应用数据，不生成模拟测量。所有阶段与失败写入 `profile.json`，原始包级 `gfxinfo`、`meminfo`、宠物诊断快照与命令退出码一并保留。版本 2 的报告还包含实际界面截图、XML、前台 Activity、窗口、锁屏与失败现场证据。
+`scripts/profile-device.py` 在已经安装 APK 的本机 Android 15（API 35）专用模拟器上执行观测。脚本不编译、不安装、不清空应用数据，不生成模拟测量。所有阶段与失败写入 `profile.json`，原始包级 `gfxinfo`、`meminfo`、宠物诊断快照与命令退出码一并保留。版本 2 的报告还包含实际界面截图、XML、前台 Activity、窗口、锁屏与失败现场证据。
 
 本文件描述可执行方法；只有对应运行目录存在真实设备结果，才表示执行过。Python 语法检查或脚本存在不代表任何设备检查通过。
 
@@ -8,25 +8,23 @@
 
 使用专用、可丢弃的测试模拟器。APK 必须已经安装；模拟器应完成启动，并具有可解锁的无凭据锁屏。脚本会通过正常界面启动/停止桌宠，临时修改通知权限、悬浮窗 app-op 与屏幕超时，执行息屏/唤醒，最后停止测试应用并恢复设置。脚本同时检查 emulator 序列号与 `ro.kernel.qemu=1`，不接受物理手机。
 
-```bash
-python3 scripts/profile-device.py \
-  --serial emulator-5554 \
-  --disposable \
-  --duration 20 \
-  --cycles 3 \
-  --output /tmp/cutedog-profile-current
+按[本机工具链和测试机说明](../scripts/README.md)取得 `$serial` 和 `$adb`。下面的 PowerShell 示例要求已经安装与本地 `$apk` 相同的预览版，结果写入新的本机目录。
+
+```powershell
+$apk = 'app/build/outputs/apk/debug/app-debug.apk'
+$hash = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+$output = 'artifacts/profile-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+python scripts/profile-device.py --serial $serial --adb $adb --disposable `
+  --package com.cutedog.app.motionpreview --apk $apk --expected-apk-sha256 $hash `
+  --require-rig-metrics --duration 20 --cycles 3 --output $output
 ```
 
-若安装的是可并存的动作预览版，请加上 `--package com.cutedog.app.motionpreview`。
-
-最终完整角色验收应增加 `--require-rig-metrics`。每次使用新的输出目录，避免覆盖旧证据。`--expected-apk-sha256` 可绑定预期安装包；脚本始终读取并记录实际安装 `base.apk` 的 SHA-256，不把代码仓库提交自动当成 APK 版本。物理手机的功耗与长期性能验收需要独立的真机流程。
-
-需要宿主 Python 3、adb，以及系统提供的 `dumpsys`/`uiautomator`。`run-as` 读取进程 CPU 计数仅适用于允许该操作的调试包；不可用时 CPU 字段为 `null`，绝不写成零占用。
+使用默认包时将包名改为 `com.cutedog.app`。脚本核对实际安装的 `base.apk` 摘要。`run-as` 读取进程 CPU 计数仅适用于允许该操作的调试包，不可读取时 CPU 字段为 `null`。
 
 ## 实际检查顺序
 
 1. 从安装包计算 SHA-256，记录 API、设备型号、ABI、是否模拟器、原始悬浮授权与屏幕超时。API33+ 另外保存 user0 的通知 grant 与完整 flags，明确建立通知已授权环境并读回确认；原始权限输出和操作前后状态保存在 `notification-permission/`。通知拒绝场景由此前独立的 instrumentation 阶段验证，不在这个性能流程中混用。
-2. 核实屏幕可交互、锁屏已解除且 MainActivity 确实 resumed；真实点按「首页 → 事项 → 陪伴 → 小狗」，分别核对对应页面自身文字并保存 PNG 与 XML。不会打开模型密钥设置或发送消息。回到已核实的首页，预热后观测前台内存和 CPU，并从 Activity 诊断确认首页没有注册宠物渲染视图。
+2. 核实屏幕可交互、锁屏已解除且 MainActivity 确实 resumed；实际进入首页、备忘录、陪伴和小狗页，分别核对对应页面自身文字并保存 PNG 与 XML。不会打开模型密钥设置或发送消息。回到已核实的首页，预热后观测前台内存和 CPU，并从 Activity 诊断确认首页没有注册宠物渲染视图。
 3. 从应用“小狗 → 召唤小狗”真正启动前台悬浮服务，返回 Launcher，观察悬浮运行。
 4. 通过系统按键真正息屏；等待稳定后检查运行状态、tick、draw、实际帧变化、解码次数及解码队列均停止。之后唤醒/解锁，确认服务与真实动画恢复。
 5. 通过应用“停止桌宠”与“召唤小狗”反复销毁/重建服务，记录每轮 PSS 与渲染缓存，检查服务和窗口确实清理。
@@ -37,7 +35,7 @@ python3 scripts/profile-device.py \
 
 ## 界面与失败现场
 
-`scenes/page-home`、`page-reminders`、`page-companion`、`page-settings` 保存当前已安装 APK 的四页原始截图与 XML 索引。首页核对「桌宠设置与悬浮窗权限」，事项核对「把小事记好」，陪伴核对「记忆」和「清空聊天」，设置核对「你的小狗，你的节奏」，不能仅凭点击命令成功就判定打开了对应页面。主状态另保留 `overlay-active`、`screen-off`、`overlay-resumed` 与撤销悬浮授权后的截图和系统状态；截图采集安排在性能采样区间之外。息屏时截图可能仍是合成器缓存的最后画面，必须结合 power/keyguard 状态判断，不能把该 PNG 当作屏幕实际发光的证明。
+`scenes/page-home`、`page-reminders`、`page-companion`、`page-settings` 保存本次检查的四个页面截图与 XML 索引。脚本根据应用包名与页面特征文字检查导航是否成功。主状态另保留 `overlay-active`、`screen-off`、`overlay-resumed` 与撤销悬浮授权后的截图和系统状态；截图采集安排在性能采样区间之外。息屏时截图可能仍是合成器缓存的最后画面，必须结合 power/keyguard 状态判断，不能把该 PNG 当作屏幕实际发光的证明。
 
 每次 UIAutomator 请求使用本次运行独有的新远端文件，保存 dump 原始输出、XML 与摘要后删除远端临时文件。即使系统工具打印错误却返回退出码 0，也不能读入上一次遗留的树。`navigation/` 同时保留每次启动的 `am start` 原始输出和 resumed Activity 检查。命令退出码 0 不等于页面已出现，`wm dismiss-keyguard` 返回也不等于锁屏已经解除。
 
@@ -66,28 +64,14 @@ python3 scripts/profile-device.py \
 
 旧图片图集版本会报告 `renderMode=legacy`。即便其 PSS 和服务行为可实测，完整骨骼帧推进/解码验收也必须标为 `not_run`。没有诊断 API 时同样不能以 `gfxinfo` 重绘次数替代真实宠物动画帧率。
 
-**模拟器测量不是手机续航结论。** KVM/SwiftShader、宿主负载、虚拟 CPU/GPU 与物理手机差异显著。发布前仍需真实设备长时间运行、充电/省电模式、内存分析和热功耗测试。息屏/解锁不等同于测试带密码的安全锁屏；本脚本也未验证提醒 Doze 准点性、OEM 后台政策或真实重启。
+**模拟器测量不是手机续航结论。** 宿主机负载、虚拟 CPU 与 GPU 都会影响观测。息屏和解锁检查只覆盖模拟器的无凭据锁屏。提醒在 Doze、进程回收、重启和时区变动时的行为见[系统恢复验收](reminders.md#系统恢复验收)。
 
 目前不设未经产品定义的统一 FPS/PSS 数字预算。`passed` 仅表示已执行的结构性与生命周期检查通过，不能解释为所有设备达到商业级流畅度。性能是否达标应结合保留数据、指定机型预算和真机体验另行判断。
 
-## 退出码和 CI 接入
+## 本机脚本退出码
 
 - `0`：所执行的生命周期检查通过。仍须读取 `status`，没有角色诊断时可能为 `partial`。
 - `1`：实际检查、前置条件或恢复操作失败，证据照常保留。
 - `2`：要求完整角色指标，但实际为旧资源、缺少指标或无法确认计数连续性。
 
-当前原生测试入口为 `scripts/run-device-tests.sh`，运行后 APK 保持安装、应用被停止、权限恢复安装后状态。API35 的 emulator-runner **同一个 `script` 会话内**可接入下列命令，确保原生测试失败时仍尝试性能观测，最后保留两个退出状态：
-
-```bash
-set +e
-scripts/run-device-tests.sh --disposable --output "$RUNNER_TEMP/instrumentation-evidence"
-instrumentation_status=$?
-python3 scripts/profile-device.py --disposable --require-rig-metrics \
-  --output "$RUNNER_TEMP/profile-evidence"
-profile_status=$?
-set -e
-printf 'instrumentation=%s profile=%s\n' "$instrumentation_status" "$profile_status"
-test "$instrumentation_status" -eq 0 && test "$profile_status" -eq 0
-```
-
-上传步骤使用 `if: always()`，包含整个 `profile-evidence/`。应将 SHA-256、来源提交、运行 ID 与测量目录一起保留；不要把旧预览 APK 的观测冒充当前完整骨骼构建。
+如需连续运行设备测试和性能观测，使用 [`run-device-validation.sh`](../scripts/README.md#运行测试)。分别核对设备用例和性能观测的输出，使用同一轮 APK 摘要关联结果。测试目录保存在本机。

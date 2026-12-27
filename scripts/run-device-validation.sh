@@ -1,33 +1,56 @@
 #!/usr/bin/env bash
-# One shell invocation for emulator-runner: retain instrumentation and profiling outcomes separately.
+# Run locally against a single disposable Android 15 emulator.
 set -uo pipefail
-output="${RUNNER_TEMP:?RUNNER_TEMP is required}/instrumentation-evidence"
-scripts/run-device-tests.sh --disposable --output "$output"
-tests_rc=$?
-profile_rc=0
-profile_status=not_applicable
-if [[ "${TEST_API_LEVEL:-}" == 35 ]]; then
-  profile_status=executed
-  mkdir -p "$output/performance"
-  # The instrumentation runner preserves the original APKs and restores its permissions.
-  # If setup failed before installation, profile-device records that real failure itself.
-  python3 scripts/profile-device.py --disposable --duration 12 --cycles 3 \
-    --tested-apks "$output/tested-apks.json" \
-    --output "$output/performance" >"$output/performance/host.log" 2>&1
-  profile_rc=$?
-  tail -50 "$output/performance/host.log"
+cd "$(dirname "$0")/.." || exit 2
+usage() { echo "Usage: scripts/run-device-validation.sh --disposable --output DIR [--serial emulator-N]"; }
+output=""
+disposable=false
+serial="${ANDROID_SERIAL:-}"
+while (($#)); do
+  case "$1" in
+    --output) output="${2:?Missing output directory}"; shift 2 ;;
+    --serial) serial="${2:?Missing serial}"; shift 2 ;;
+    --disposable) disposable=true; shift ;;
+    --help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+done
+if ! "$disposable" || [[ -z "$output" ]]; then usage >&2; exit 2; fi
+if [[ -e "$output/summary.json" || -e "$output/tested-apks.json" || -e "$output/validation-outcomes.json" ]]; then
+  echo "Choose a fresh output directory for this run." >&2
+  exit 2
 fi
-python3 - "$output" "$tests_rc" "$profile_rc" "$profile_status" <<'PY'
-import json,sys
+export PYTHONUTF8=1
+python_cmd=python3
+if [[ "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ]]; then python_cmd=python; fi
+bash scripts/run-device-tests.sh --disposable --output "$output" --serial "$serial"
+tests_rc=$?
+"$python_cmd" - "$output" "$tests_rc" <<'PY'
+import json, re, subprocess, sys
 from pathlib import Path
-output=Path(sys.argv[1]);output.mkdir(parents=True,exist_ok=True)
-value={'instrumentationExitCode':int(sys.argv[2]),'performanceExitCode':int(sys.argv[3]) if sys.argv[4]=='executed' else None,
-       'performanceExecution':sys.argv[4],
-       'note':'Partial profiling without real rig assets is not full animation/performance acceptance. Lifecycle failures still fail the job.'}
-value['status']='passed' if int(sys.argv[2])==0 and int(sys.argv[3])==0 else 'failed'
-(output/'validation-outcomes.json').write_text(json.dumps(value,indent=2)+'\n')
+output = Path(sys.argv[1])
+output.mkdir(parents=True, exist_ok=True)
+tests_rc = int(sys.argv[2])
+profile_rc = None
+binding = output / "tested-apks.json"
+# Never profile an unrelated installation after failed preflight or setup.
+if binding.is_file():
+    metadata = json.loads((output / "summary.json").read_text())
+    serial = metadata["device"]
+    if metadata["api"] != 35 or not re.fullmatch(r"emulator-\d+", serial):
+        raise SystemExit("Invalid local emulator metadata")
+    profile = output / "performance"
+    profile.mkdir(exist_ok=True)
+    log = profile / "host.log"
+    with log.open("w", encoding="utf-8") as stream:
+        profile_rc = subprocess.call([sys.executable, "scripts/profile-device.py", "--disposable",
+            "--serial", serial, "--source-commit", metadata["sourceCommit"], "--duration", "12",
+            "--cycles", "3", "--tested-apks", str(binding), "--output", str(profile)],
+            stdout=stream, stderr=subprocess.STDOUT)
+    print("\n".join(log.read_text(encoding="utf-8", errors="replace").splitlines()[-50:]))
+result = {"instrumentationExitCode": tests_rc, "performanceExitCode": profile_rc,
+          "performanceExecution": "executed" if profile_rc is not None else "not_run",
+          "status": "passed" if tests_rc == profile_rc == 0 else "failed"}
+(output / "validation-outcomes.json").write_text(json.dumps(result, indent=2) + "\n")
+sys.exit(tests_rc or (profile_rc if profile_rc is not None else 1))
 PY
-summary_rc=$?
-if ((tests_rc != 0)); then exit "$tests_rc"; fi
-if ((profile_rc != 0)); then exit "$profile_rc"; fi
-exit "$summary_rc"

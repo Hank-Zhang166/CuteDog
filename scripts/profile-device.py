@@ -697,7 +697,7 @@ def main():
     parser.add_argument("--expected-apk-sha256", help="Optional expected hash of the installed base.apk; rejects mismatched binaries")
     parser.add_argument("--apk", type=Path, help="Actual APK file; requires --expected-apk-sha256 and enables strict rig checks when bundled")
     parser.add_argument("--tested-apks", type=Path, help="Instrumentation tested-apks.json; validates its actual APK before selecting strict rig checks")
-    parser.add_argument("--source-commit", help="Declared APK source commit, independently recorded from the test tooling commit")
+    parser.add_argument("--source-commit", help="Declared source commit of the installed APK")
     parser.add_argument("--start-label", default="召唤小狗")
     parser.add_argument("--stop-label", default="停止桌宠")
     parser.add_argument("--package", choices=("com.cutedog.app", "com.cutedog.app.motionpreview"), default="com.cutedog.app",
@@ -717,7 +717,7 @@ def main():
         parser.error("Use a new output directory; existing measurement evidence must not be overwritten")
     device = Device(args.serial, args.output, args.adb)
     report = {"schema_version": 2, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-              "source_commit": args.source_commit or os.getenv("GITHUB_SHA"), "test_tool_commit": os.getenv("GITHUB_SHA"), "github_run_id": os.getenv("GITHUB_RUN_ID"),
+              "source_commit": args.source_commit,
               "serial": args.serial, "checks": [], "measurements": [], "restoration": [], "scenes": device.scenes, "ui_retries": device.ui_retries,
               "performance_acceptance": "No device-specific FPS/PSS budget has been imposed; measurements are evidence, not a commercial-quality performance claim.",
               "limitations": ["Emulator CPU, GPU, memory and latency are environment observations, not phone battery or thermal measurements.",
@@ -791,8 +791,8 @@ def main():
         if device.run("shell", "getprop", "sys.boot_completed").strip() != "1":
             raise RuntimeError("Android has not completed boot")
         api = int(device.run("shell", "getprop", "ro.build.version.sdk").strip())
-        if api < 26:
-            raise RuntimeError("This application requires Android API26 or later")
+        if api != 35:
+            raise RuntimeError("Profiling requires Android 15 (API 35)")
         report["device"] = {"api": api, "model": device.run("shell", "getprop", "ro.product.model").strip(),
                             "abi": device.run("shell", "getprop", "ro.product.cpu.abi").strip(),
                             "emulator": device.run("shell", "getprop", "ro.kernel.qemu").strip() == "1"}
