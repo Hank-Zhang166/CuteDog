@@ -167,7 +167,7 @@ internal fun TripPage(action: VoiceAction? = null) {
                     initiallyOpen = unplanned) { editing = ideas[it].asStop(name, day) }
             }
             item("local") {
-                Text("行程保存在本机。导出的长图可单独分享。", color = colors.onSurfaceVariant,
+                Text("行程保存在本机，可按天或整趟导出长图。", color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(6.dp))
             }
         }

@@ -1,11 +1,7 @@
 package com.cutedog.app.life
 
-import android.content.ClipData
 import android.content.ContentResolver
 import android.content.ContentValues
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -73,8 +69,7 @@ internal fun TripExportButton(modifier: Modifier, open: () -> Unit) {
 
 @Composable
 internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: LocalDate, close: () -> Unit) {
-    val context = LocalContext.current
-    val app = context.applicationContext
+    val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val byDay = remember(route, day) { route.filter { it.date == day } }
@@ -87,7 +82,7 @@ internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: Loca
     var fraction by remember { mutableStateOf(0f) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var saved by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var saved by rememberSaveable { mutableStateOf(false) }
     var pending by rememberSaveable { mutableStateOf<String?>(null) }
     val locked = busy || pending != null
 
@@ -121,7 +116,7 @@ internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: Loca
                             }
                         }
                     }
-                    uri
+                    uri != null
                 } finally { file.delete() }
             }
         }
@@ -136,7 +131,8 @@ internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: Loca
             }
         }
         if (Build.VERSION.SDK_INT >= 29) {
-            saved = withContext(Dispatchers.IO) { publishPng(app.contentResolver, name, write) }
+            withContext(Dispatchers.IO) { publishPng(app.contentResolver, name, write) }
+            saved = true
         } else {
             // Render before asking for a destination, so a rendering error creates no empty document.
             var file: File? = null
@@ -162,22 +158,21 @@ internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: Loca
             usePlatformDefaultWidth = false)) {
         Column(Modifier.padding(18.dp).widthIn(max = 430.dp).fillMaxWidth().creamCard(28.dp)
             .verticalScroll(rememberScrollState()).padding(19.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            val image = saved
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(48.dp).background(colors.primaryContainer, CircleShape),
                     contentAlignment = Alignment.Center) {
-                    if (image == null) SpotGlyph(SpotArt.ALBUM, 36.dp)
+                    if (!saved) SpotGlyph(SpotArt.ALBUM, 36.dp)
                     else MemoGlyph(MemoIcon.TICK, 27.dp, colors.onPrimaryContainer)
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(if (image == null) "导出长图" else "长图已保存", color = colors.onSurface,
+                    Text(if (!saved) "导出长图" else "长图已保存", color = colors.onSurface,
                         style = MaterialTheme.typography.titleLarge,
-                        modifier = Modifier.testTag(if (image == null) "trip_export_title" else "trip_export_success"))
+                        modifier = Modifier.testTag(if (!saved) "trip_export_title" else "trip_export_success"))
                     Text(route.first().trip, color = colors.secondary, style = MaterialTheme.typography.bodyMedium,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (image == null) {
+            if (!saved) {
                 Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ExportScope("整趟旅行", "${route.map { it.date }.distinct().size} 天 · ${route.size} 站",
                         "trip_export_all", !oneDay, !locked) { oneDay = false; error = null }
@@ -192,8 +187,8 @@ internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: Loca
                         style = MaterialTheme.typography.titleSmall)
                     Switch(checked = attach, onCheckedChange = null, enabled = !locked && photoCount > 0)
                 }
-                Text(if (attach) "将包含所选行程的时间、地点、交通、备注和全部截图。分享前请核对票据、订单号等私密信息。"
-                    else "将包含所选行程的时间、地点、交通和备注，不含截图。分享前请核对私密信息。",
+                Text(if (attach) "截图会按原顺序放在对应站点下方。如有票据、订单号等信息，可关闭「附带截图」。"
+                    else "长图会保留时间、地点、交通和备注，不含截图。",
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 if (busy) {
                     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
@@ -210,17 +205,14 @@ internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: Loca
             error?.let { Text(it, modifier = Modifier.testTag("trip_export_error"), color = colors.error) }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = close, enabled = !locked, modifier = Modifier.testTag("trip_export_close")) {
-                    Text(if (image == null) "取消" else "完成")
-                }
-                if (image == null) {
+                if (!saved) {
+                    TextButton(onClick = close, enabled = !locked, modifier = Modifier.testTag("trip_export_close")) {
+                        Text("取消")
+                    }
                     TripPrimary(if (gallery) "保存到相册" else "选择保存位置",
                         Modifier.weight(1f).testTag("trip_export_save"), !locked && chosen.isNotEmpty()) { export() }
                 } else {
-                    TripPrimary("分享长图", Modifier.weight(1f).testTag("trip_export_share"), icon = MemoIcon.ARROW) {
-                        try { sharePng(context, image) }
-                        catch (_: Exception) { error = "暂时无法打开分享菜单，长图已保留。" }
-                    }
+                    TripPrimary("完成", Modifier.fillMaxWidth().testTag("trip_export_close"), icon = MemoIcon.TICK) { close() }
                 }
             }
         }
@@ -247,7 +239,7 @@ private fun ExportScope(title: String, info: String, tag: String, selected: Bool
 @RequiresApi(29)
 private suspend fun publishPng(
     resolver: ContentResolver, name: String, write: suspend (OutputStream) -> Unit
-): Uri {
+) {
     val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, name)
         put(MediaStore.Images.Media.MIME_TYPE, "image/png")
@@ -263,21 +255,10 @@ private suspend fun publishPng(
         val ready = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
         check(resolver.update(item, ready, null, null) == 1)
         published = true
-        return item
     } finally {
         // This URI was freshly allocated above. Never delete a published photo or a picker URI.
         if (!published) runCatching {
             resolver.delete(item, MediaStore.Images.Media.IS_PENDING + "=1", null)
         }
     }
-}
-
-private fun sharePng(context: Context, image: Uri) {
-    val send = Intent(Intent.ACTION_SEND).apply {
-        type = "image/png"
-        putExtra(Intent.EXTRA_STREAM, image)
-        clipData = ClipData.newRawUri("旅行长图", image)
-        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-    context.startActivity(Intent.createChooser(send, "分享旅行长图"))
 }

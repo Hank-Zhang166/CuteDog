@@ -56,8 +56,10 @@ class TripFlowTest {
         assertFalse(store.list().any { it.trip == trip })
         try {
             val lunchId = store.save(lunch)
-            val nextId = store.save(lunch.copy(date = start.plusDays(1), place = "鼓浪屿", transport = "轮渡"))
-            store.save(lunch.copy(date = start.plusDays(2), place = "环岛路", transport = "骑行"))
+            val nextId = store.save(lunch.copy(date = start.plusDays(1), place = "鼓浪屿", transport = "轮渡",
+                start = LocalTime.of(9, 0), end = null, notes = "三丘田码头下船，沿海慢慢走。"))
+            store.save(lunch.copy(date = start.plusDays(2), place = "环岛路", transport = "骑行",
+                start = LocalTime.of(16, 30), end = LocalTime.of(18, 0), notes = "带上水，傍晚看海。"))
             val photos = sources.mapIndexed { i, name ->
                 camera.cameraUri(name).also { uri ->
                     requireNotNull(app.contentResolver.openOutputStream(uri)).use { stream ->
@@ -164,7 +166,9 @@ class TripFlowTest {
         compose.onNodeWithTag("trip_export_save").performClick()
         compose.waitUntil(40_000) { compose.onAllNodesWithTag("trip_export_success", useUnmergedTree = true)
             .fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithTag("trip_export_share").assertIsEnabled()
+        compose.onNodeWithText("分享长图").assertDoesNotExist()
+        compose.onNodeWithText("可在系统相册的 CuteDog 相簿中查看。").assertExists()
+        compose.onNodeWithTag("trip_export_close").assertIsEnabled().assertTextEquals("完成")
         compose.onNodeWithTag("trip_export_close").performClick()
         val item = ContentUris.withAppendedId(images, (owned() - before).single())
         try {
