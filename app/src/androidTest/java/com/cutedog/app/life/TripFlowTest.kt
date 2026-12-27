@@ -157,10 +157,16 @@ class TripFlowTest {
             awaitTag("trip_stop_${stop.id}")
             compose.onNodeWithTag("trip_stop_${stop.id}").performClick()
             awaitTag("trip_save")
-            // The scrollable editor and its lazy photo row move on different axes. Invoke
-            // the visible remove button itself, not the partially clipped thumbnail behind it.
-            compose.onNodeWithContentDescription("移除截图 1").performScrollTo()
-                .assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+            // The remove button's nearest scroll container is a horizontal LazyRow.
+            // Reveal the vertical section via the full-width button just below that row
+            // first. On short screens scrolling the child alone leaves it behind the footer.
+            compose.mainClock.advanceTimeBy(600)
+            compose.waitForIdle()
+            compose.onNodeWithTag("trip_attach").performScrollTo().assertIsDisplayed()
+            val removeFirst = compose.onNodeWithContentDescription("移除截图 1")
+            removeFirst.performScrollTo()
+            compose.waitUntil(5_000) { removeFirst.isDisplayed() }
+            removeFirst.assertIsDisplayed().assertIsEnabled().performClick()
             compose.waitUntil(10_000) {
                 compose.onAllNodesWithContentDescription("移除截图 2").fetchSemanticsNodes().isEmpty()
             }
