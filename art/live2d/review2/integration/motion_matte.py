@@ -18,7 +18,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 PACK = HERE.parents[3] / "app/src/main/assets/pet3d"
 LENGTHS = {
-    "wave": 48, "groom": 125, "scratch": 83, "yawn": 64,
+    "wave": 64, "groom": 125, "scratch": 83, "yawn": 64,
     "side_lie": 28, "side_to_lie": 28, "curl": 31, "uncurl": 36,
     "fall_asleep": 56, "wake": 57, "belly_up": 109, "lick_paw": 213,
     "stretch": 63, "lie": 43, "lie_to_stand": 42, "sit": 24, "stand_up": 21,
@@ -232,7 +232,7 @@ def adjust(pack, name, i, q):
         j = min(i, LENGTHS[name]-i)
         if j <= 7:
             bend(pack, q, (0, 1, 4, 7, 10, 13, 16, 20)[j])
-        elif j >= 10:
+        elif j >= 10 and not 19 <= i < 45:
             plume(q)
     elif name == "sit":
         if i == 1:

@@ -268,7 +268,7 @@ def main(a):
                  'perform/yawn_native.py','perform/yawn_repair.py','perform/yawn-model/yawn.motion3.json',
                  'perform/editor/Yawn.cmo3','play/groom_author.py','play/scenes.py','play/mobile.py','play/groom-rig/Grooming.cmo3',
                  'play/scenes/groom/groom.motion3.json','play/scenes/groom/scene.json']
-    care_inputs.extend(['perform/foreground_actions.py','perform/wave-reference.png',
+    care_inputs.extend(['perform/foreground_actions.py','perform/wave-reference.png','perform/stand-wave.png',
                         'integration/motion_matte.py',
                         'integration/foreground_matte.py','foreground.py','emotions/emotions.py','gait/turn.py','gait/locomotion.py',
                         'play/mouth_contact.py','play/muzzle-reference.png','play/ball-approach.json','play/scenes/play_ball/scene.json',

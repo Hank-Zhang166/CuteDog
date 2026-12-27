@@ -267,7 +267,7 @@ SPEC = {
         N=24,
         D=78.0,
         d=0.64,
-        lift=(15.0, 10.5),
+        lift=(30.0, 21.0),
         ph={"hn": 0.0, "fn": 0.235, "hf": 0.5, "ff": 0.735},
         centers=[192.0, 157.0, 381.0, 328.0],
     ),
@@ -275,7 +275,7 @@ SPEC = {
         N=16,
         D=88.0,
         d=0.57,
-        lift=(18.0, 12.5),
+        lift=(35.0, 26.0),
         ph={"hn": 0.0, "ff": 0.015, "hf": 0.5, "fn": 0.515},
         centers=[192.0, 157.0, 381.0, 328.0],
     ),
@@ -314,12 +314,20 @@ def target(name, g, p):
         return z(cg - h + D * q, ground), True, 0, q
     u = (q - d) / (1 - d)
     v = D * (1 - d)
-    # A short recovery arc connects the two locked support footprints at their actual velocities.
-    early, late = (2.0, 2.3) if name[0] == "h" else (3.0, 3.1)
-    x = spline(u, [(0, h, v), (0.19, h + early, 0), (0.80, -h - late, 0), (1, -h, v)])
-    b = B(u)
-    recovery = lift * b * (1 + 0.08 * math.sin(2 * math.pi * u))
-    rot = (0.12 if name[0] == "f" else 0.075) * b * math.sin(math.pi * u + 0.40)
+    # Heel release, folded recovery, forward reach, landing. The wrist
+    # trails the elbow well before the foot passes the shoulder. The hock
+    # turns through a smaller angle, clearing space for the returning paw.
+    # Preserve the signed ground velocity at both contact boundaries.
+    front = name[0] == "f"
+    recoil, peak, catch = (0.19, 0.42, 0.81) if front else (0.15, 0.49, 0.84)
+    early, late = (4.0, 9.5) if front else (2.0, 3.0)
+    x = spline(u, [(0, h, v), (recoil, h + early, 0), (catch, -h - late, 0), (1, -h, v)])
+    recovery = lift * spline(u, [(0, 0, 0), (peak, 1, 0), (.78, .45, -2.8), (1, 0, 0)])
+    fold, reach = (-.565, .33) if front else (-.245, .28)
+    rot = spline(u, [(0, 0, 0), (.365, fold, 0), (.735, reach, 0), (1, 0, 0)])
+    # Don't let the leading claw sink through the ground when rotating
+    # round the pad. Cancel the rotation smoothly as the sole plants.
+    rot = max(rot, -recovery / 41)
     return z(cg + x, ground - recovery), False, rot, q
 
 
@@ -402,6 +410,7 @@ def neutral():
 def sample(g, p):
     return dict(
         b=body_state(g, p),
+        stride=1.0,
         legs={k: target(k, g, p) for k in LEG},
         speed=SPEC[g]["D"] / SPEC[g]["N"],
     )
@@ -412,6 +421,7 @@ def mix(a, b, w):
         return (1 - w) * x + w * y
 
     return dict(
+        stride=lerp(a.get("stride", 0.0), b.get("stride", 0.0)),
         b={k: lerp(x, b["b"][k]) for k, x in a["b"].items()},
         legs={
             k: (
@@ -501,7 +511,7 @@ def leg_profile(name):
     return (left + right) * 0.5, np.maximum(2.0, (right - left) * 0.5)
 
 
-def deform_leg(P, name, rec, b):
+def deform_leg(P, name, rec, b, stride=0.0):
     """Bend a constant-width, area-preserving fur ribbon around the solved limb and rigid painted paw."""
     from scipy.ndimage import gaussian_filter1d
 
@@ -521,6 +531,13 @@ def deform_leg(P, name, rec, b):
     # Readable flex over the full width of a shaggy limb, without inverting its inner crease.
     lock = int(bind[2].imag - 3) if name[0] == "h" else int(bind[2].imag - 19)
     max_twist = 0.0068 if name[0] == "h" else 0.0075
+    if stride:
+        # The planted ankle still turns as one rigid block. Allow the
+        # shorter forearm above it to fold at the elbow rather than
+        # inheriting the paw's yaw all the way up to the shoulder.
+        if name[0] == "f":
+            theta += (rotation[1] - theta) * stride * smooth(302, 334, y0)
+        max_twist += stride * (.006 if name[0] == "h" else .018)
     theta[lock:] = paw_angle
     for k in range(lock - 1, 248, -1):
         theta[k] = np.clip(theta[k], theta[k + 1] - max_twist, theta[k + 1] + max_twist)
@@ -540,6 +557,13 @@ def deform_leg(P, name, rec, b):
     xc = np.interp(yi, y0, xmid)
     radius = np.interp(yi, y0, hw)
     k = np.interp(yi, y0, slope)
+    if stride:
+        # The inverse-area map has a pole at curvature * radius = 1/2.
+        # Cap only its transverse correction, not the actual elbow angle.
+        tapered = np.interp(yi, y0, gaussian_filter1d(slope, 5.5))
+        k += stride * (np.clip(tapered * radius, -.13, .13) / radius - k)
+        k = np.clip(k * radius, -.35, .35) / radius
+        k *= 1 - smooth(lock - 10, lock, yi)
     ang = np.interp(yi, y0, theta)
     u = P.real - xc
     active = np.clip(u, -radius, radius)
@@ -556,7 +580,7 @@ def deform_leg(P, name, rec, b):
 
 def transforms(P, state):
     base = bodymap(P, state["b"])
-    parts = {k: deform_leg(P, k, state["legs"][k], state["b"]) for k in LEG}
+    parts = {k: deform_leg(P, k, state["legs"][k], state["b"], state.get("stride", 0.0)) for k in LEG}
     y = P.imag
     lo = smooth(292, 344, y)
     fore = smooth(236, 339, y) * (1 - smooth(214 + 29 * lo, 258 + 23 * lo, P.real))

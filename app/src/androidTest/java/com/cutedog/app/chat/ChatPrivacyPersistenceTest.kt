@@ -1,8 +1,13 @@
 package com.cutedog.app.chat
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.cutedog.app.life.ChoiceBook
+import com.cutedog.app.life.ChoiceGroup
+import com.cutedog.app.life.VoiceReview
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -83,6 +88,31 @@ class ChatPrivacyPersistenceTest {
         assertNull(repository.saveReply(command.id, "不能追加回复"))
         repository.deleteMessage(command.id)
         assertTrue(repository.messages().isEmpty())
+    }
+
+    @Test fun textAndVoiceShareOneMenuAndNeverRetryAnOfflineTurn() = runBlocking {
+        val prefs = context.getSharedPreferences("daily_choices_$namespace", Context.MODE_PRIVATE)
+        val isolated = object : ContextWrapper(context) {
+            override fun getSharedPreferences(name: String, mode: Int) =
+                if (name == "daily_choices") prefs else error("Unexpected access to $name")
+        }
+        val menu = ChoiceBook(listOf(ChoiceGroup("正餐", listOf("炒米粉", "面条"), draws = listOf("面条"))))
+        val phrase = "今天中午我吃什么嘛？"
+        prefs.edit().putString("menus", menu.encode()).commit()
+        try {
+            for ((voice, expected) in listOf(false to "炒米粉", true to "面条")) {
+                var cue = ""
+                val handled = VoiceReview.route(isolated, phrase, {}, voice = voice, history = repository) { cue = it.speech }
+                assertTrue(handled)
+                assertEquals("我帮你在候选菜单里抽了一签，今天吃$expected！", cue)
+                val rows = repository.messages().takeLast(2)
+                assertEquals(listOf(phrase, cue), rows.map { it.content })
+                assertTrue(rows.all { it.localCommand && voice == it.voice })
+                assertFalse(repository.canReplyTo(rows.first().id))
+                assertEquals(expected, ChoiceBook.decode(prefs.getString("menus", null)!!).current!!.draws.last())
+            }
+            assertEquals(4, repository.messages().size)
+        } finally { prefs.edit().remove("menus").commit() }
     }
 
     @Test fun upgradePreservesOldConversationAndStoresOnlyOneReplyPerVoiceTurn() {

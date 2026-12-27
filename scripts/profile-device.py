@@ -33,9 +33,9 @@ RESTORABLE_PERMISSION_FLAGS = {
     "USER_SENSITIVE_WHEN_DENIED": "user-sensitive-when-denied",
 }
 MEMO_TAB = ("日常", "备忘录", "事项")
-PAGE_MARKERS = {"home": ("桌宠显示层级与权限",), "reminders": ("待办", "新建"),
+PAGE_MARKERS = {"home": ("桌宠设置与悬浮窗权限",), "reminders": ("待办", "新建"),
                 "companion": ("记忆", "设置"), "settings": ("我的小狗",)}
-LEGACY_PAGE_MARKERS = {"home": ("桌宠设置与悬浮窗权限",),
+LEGACY_PAGE_MARKERS = {"home": ("桌宠显示层级与权限",),
                        "reminders": ("把小事记好",), "companion": ("记忆", "清空聊天"),
                        "settings": ("你的小狗，你的节奏",)}
 
@@ -771,7 +771,7 @@ def main():
             return
         if paused:
             check(name, lambda: assert_result(all(delta[key] == 0 for key in required) and all(row.get("running") is False and row.get("activeDecoder") is False and row.get("pendingFrames") == 0 for row in after),
-                                             "Screen-off pet ticks, draws, frames or decoding continued after settling", delta), strict=False)
+                                             "Paused pet ticks, draws, frames or decoding continued after settling", delta), strict=False)
         else:
             check(name, lambda: assert_result(delta["actualFrameChanges"] > 0 and delta["drawCount"] > 0 and all(row.get("running") is True and row.get("visible") is True for row in after), "No visible running rig advanced/drew frames during the interval", delta), strict=False)
 
@@ -855,12 +855,25 @@ def main():
         check("foreground-memory-is-measurable", lambda: assert_result(foreground["after_memory"]["total_pss_kib"] is not None,
                                                                         "No app PSS measurement was returned", foreground["after_memory"]), strict=False)
         check("start-overlay-from-user-control", lambda: device.start_overlay(args.start_label) or device.service_state())
-        device.capture_scene("overlay-active")
+        # Active rendering and a head at rest have opposite requirements. Measure
+        # them separately so that the 10s idle transition cannot count as stutter.
         device.stage = "overlay-measurement"
-        time.sleep(5)
-        overlay = device.interval("overlay", "overlay", args.duration, ticks_per_second)
+        overlay = device.interval("overlay", "overlay", 4, ticks_per_second)
         report["measurements"].append(overlay)
         rig_assertion("overlay-real-rig-advances", overlay)
+        device.capture_scene("overlay-active")
+        def head_visible():
+            windows = visible_overlay_blocks(device.run("shell", "dumpsys", "window", "windows"))
+            return len(windows) == 1 and "CuteDog edge peek" in windows[0].splitlines()[0]
+        if any("edgePeek" in row for row in overlay["pet_after"]):
+            check("idle-replaces-body-with-head", lambda: device.wait(head_visible, 13, "Expected a single head window"))
+            device.capture_scene("overlay-peek")
+            parked = device.interval("edge-rest", "overlay", max(2, args.duration - 4), ticks_per_second)
+            report["measurements"].append(parked)
+            rig_assertion("edge-rest-stops-body-render-and-decode", parked, paused=True)
+            check("edge-rest-remains-visible", lambda: assert_result(head_visible() and
+                  all(row.get("edgePeek") in {"LEFT", "RIGHT", "TOP", "BOTTOM"} for row in parked["pet_after"]),
+                  "Parked head was missing", parked["pet_after"]))
         device.stage = "screen-off"
         device.run("shell", "input", "keyevent", "KEYCODE_SLEEP")
         device.wait(lambda: device.screen_state()["interactive"] is False, 10, "Screen did not enter a non-interactive state")
@@ -876,10 +889,9 @@ def main():
         device.run("shell", "wm", "dismiss-keyguard")
         check("screen-resumed-and-keyguard-dismissed", device.await_unlocked)
         check("home-overlay-restored-after-unlock", device.await_home_overlay)
-        device.capture_scene("overlay-resumed")
         device.stage = "resumed-overlay-measurement"
-        time.sleep(3)
-        resumed = device.interval("resumed-overlay", "overlay", min(args.duration, 12), ticks_per_second)
+        resumed = device.interval("resumed-overlay", "overlay", 4, ticks_per_second)
+        device.capture_scene("overlay-resumed")
         report["measurements"].append(resumed)
         rig_assertion("unlock-real-rig-resumed", resumed)
         check("service-survived-screen-off", lambda: assert_result(device.service_state()["foreground"], "Foreground overlay service did not survive screen-off", device.service_state()))

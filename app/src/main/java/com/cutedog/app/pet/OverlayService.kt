@@ -32,9 +32,6 @@ class OverlayService : Service() {
     private lateinit var prefs: PetSettings
     private val main = Handler(Looper.getMainLooper())
     private val bubbleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val layer = DesktopVisibility(this, bubbleScope) { reconcileVisibleState() }
-    private var resumePanelAfterChat = false
-    private val expireChatPanel = Runnable { resumePanelAfterChat = false }
     private var attached = false
     private var hidden = false
     private var menu: PetMenuView? = null
@@ -68,7 +65,6 @@ class OverlayService : Service() {
     private val overlayPermissionListener = AppOpsManager.OnOpChangedListener { op, packageName ->
         if (packageName == this.packageName) main.post {
             if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && !Settings.canDrawOverlays(this)) stopSelf()
-            if (op == AppOpsManager.OPSTR_GET_USAGE_STATS && attached) reconcileVisibleState(refresh = true)
         }
     }
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -78,16 +74,16 @@ class OverlayService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF, Intent.ACTION_USER_PRESENT, Intent.ACTION_SCREEN_ON -> reconcileVisibleState()
-                Intent.ACTION_TIME_CHANGED -> reconcileVisibleState(refresh = true)
-                PetEvents.MODEL_ACTION -> if (layer.allowed && !hidden && spaceAvailable && getSystemService(PowerManager::class.java).isInteractive && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
-                    PetEvents.action(intent)?.let(pet::react)
+                Intent.ACTION_TIME_CHANGED -> reconcileVisibleState()
+                PetEvents.MODEL_ACTION -> if (available) {
+                    PetEvents.action(intent)?.let { leaveEdge(); armIdle(); pet.react(it) }
                 }
             }
         }
     }
     private val motion = object : Runnable {
         override fun run() {
-            if (attached && !hidden && menuAllowsTravel && (bubble == null || pet.usesAuthoredFrames) && snapTask == null && pet.isShown && !dragging && !prefs.locked && !prefs.reducedMotion) {
+            if (attached && !hidden && menuAllowsTravel && (bubble == null || pet.usesAuthoredFrames) && snapTask == null && !tucking && !returning && pet.isShown && !dragging && !prefs.locked && !prefs.reducedMotion) {
                 val now = SystemClock.uptimeMillis()
                 val dt = if (lastMotion == 0L) .05f else ((now - lastMotion) / 1000f).coerceAtMost(.1f)
                 lastMotion = now
@@ -172,7 +168,7 @@ class OverlayService : Service() {
     }
 
     /** Checks common window/permission state. A bubble itself does not invalidate a committed step. */
-    private fun authoredMovementHostReady(): Boolean = attached && !hidden && snapTask == null && pet.isShown &&
+    private fun authoredMovementHostReady(): Boolean = attached && !hidden && snapTask == null && !tucking && !returning && pet.isShown &&
         !dragging && menuAllowsTravel && !prefs.locked && !prefs.reducedMotion && spaceAvailable
 
     private fun authoredSpaceClear(pixels: Float): Boolean {
@@ -245,6 +241,11 @@ class OverlayService : Service() {
         super.onCreate()
         prefs = PetSettings(this); wm = getSystemService(WindowManager::class.java)
         pet = PetView(this)
+        pet.onLiftChanged = ::lift
+        pet.onPetTouch = {
+            if (returning) restoreBody()
+            armIdle()
+        }
         pet.onInteractionMenu = ::showInteractionMenu
         androidx.core.view.ViewCompat.addAccessibilityAction(pet, "打开互动菜单") { _, _ -> showInteractionMenu() }
         pet.onAuthoredFrameCommitted = ::consumeAuthoredMovement
@@ -275,12 +276,8 @@ class OverlayService : Service() {
         configure()
         bubbleScope.launch {
             PetInteractionMenu.chatVisible.collect { visible ->
-                if (!visible && resumePanelAfterChat) {
-                    main.removeCallbacks(expireChatPanel)
-                    main.postDelayed(expireChatPanel, 1500L)
-                    restoreChatPanelIfReady()
-                }
-                val visibility = if (visible || !layer.allowed) View.INVISIBLE else View.VISIBLE
+                armIdle()
+                val visibility = if (visible) View.INVISIBLE else View.VISIBLE
                 menu?.let {
                     if (visible) it.stopVoice()
                     it.visibility = visibility
@@ -301,11 +298,13 @@ class OverlayService : Service() {
         getSharedPreferences("pet", MODE_PRIVATE).registerOnSharedPreferenceChangeListener(settingsListener)
         getSystemService(AppOpsManager::class.java).apply {
             startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, packageName, overlayPermissionListener)
-            startWatchingMode(AppOpsManager.OPSTR_GET_USAGE_STATS, packageName, overlayPermissionListener)
         }
     }
     private fun dragPet(phase: Drag, dx: Float, dy: Float) {
+        if (peek != null || tucking) return
         if (phase == Drag.PRESS) {
+            resetPush()
+            armIdle()
             cancelSnap()
             dragOrigin = position
             return
@@ -329,8 +328,16 @@ class OverlayService : Service() {
                 params.y = top
                 safelyUpdate()
             }
-            if (phase == Drag.MOVE) return
+            push.sample(position, target, spaceArea, 3f * resources.displayMetrics.density, SystemClock.uptimeMillis())
+            main.removeCallbacks(commitPush)
+            if (phase == Drag.MOVE) {
+                if (push.side != null) main.postAtTime(commitPush, push.deadline)
+                return
+            }
+            if (canRest) push.ready(SystemClock.uptimeMillis())?.let { tuck(it); return }
         }
+        resetPush()
+        armIdle()
         if (!dragging) return
         dragging = false
         val reminder = dogReminders.display.value
@@ -352,6 +359,9 @@ class OverlayService : Service() {
     }
 
     private fun configure(resetPosition: Boolean = false) {
+        resetPush()
+        leaveEdge()
+        if (returning || pet.extraLiftPx > 0) restoreBody()
         pet.cancelContact()
         dismissInteractionMenu()
         pet.setAuthoredTravelAllowed(false)
@@ -397,39 +407,187 @@ class OverlayService : Service() {
         reconcileVisibleState()
         if (attached) updateReminder(dogReminders.display.value)
     }
-    private fun reconcileVisibleState(refresh: Boolean = false) {
-        val available = attached && !hidden && spaceAvailable && getSystemService(PowerManager::class.java).isInteractive &&
-            !getSystemService(KeyguardManager::class.java).isKeyguardLocked
-        val above = prefs.aboveApps
-        layer.configure(available && (above || !mainActivityVisible), above, refresh)
-        val visible = available && layer.allowed
-        val wasVisible = pet.visibility == View.VISIBLE
-        dogReminders.setVisible(visible)
-        pet.visibility = if (visible) View.VISIBLE else View.GONE
-        main.removeCallbacks(motion)
-        lastMotion = 0
-        if (visible) {
-            pet.resume()
-            main.post(motion)
-            if (!wasVisible && bubble == null) dogReminders.display.value?.let(::updateReminder)
-            restoreChatPanelIfReady()
-        } else {
-            // No hidden hit target survives the switch. Rebuild a menu only on the
-            // immediate return from the chat opened by that menu.
-            if (!available || mainActivityVisible || refresh) resumePanelAfterChat = false
-            else if (menuOpen && PetInteractionMenu.chatVisible.value) resumePanelAfterChat = true
-            dismissInteractionMenu()
-            pet.pause()
-            cancelSnap()
-            dismissBubble()
+    private val push = EdgePush()
+    private var peek: PeekHeadView? = null
+    private var tucking = false
+    private var returning = false
+    private val available get() = attached && !hidden && spaceAvailable &&
+        getSystemService(PowerManager::class.java).isInteractive && !getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private val canRest get() = available && peek == null && !tucking && !menuOpen &&
+        !PetInteractionMenu.chatVisible.value && bubble == null && dogReminders.display.value == null
+
+    private val parkOnIdle = Runnable {
+        if (canRest && !dragging && !pet.isBeingTouched) {
+            Rim.closest(position, spaceArea, obstacles)?.let { tuck(it) }
+        } else armIdle()
+    }
+    private fun armIdle() {
+        main.removeCallbacks(parkOnIdle)
+        if (canRest) main.postDelayed(parkOnIdle, EdgePush.IDLE_MS)
+    }
+    private val commitPush = Runnable {
+        if (dragging && canRest) push.ready(SystemClock.uptimeMillis())?.let { tuck(it) }
+    }
+    private fun resetPush() {
+        main.removeCallbacks(commitPush)
+        push.reset()
+    }
+
+    // The service owns the location on the ground. A jump never changes that saved position.
+    private fun lift(height: Float) {
+        if (!attached || !pet.isShown || dragging || returning || tucking || peek != null || snapTask != null) return
+        val peak = position.copy(y = max(spaceArea.top, position.y - height))
+        val clear = PetSpace.valid(peak, spaceArea, obstacles) && PetSpace.clearSegment(position, peak, obstacles)
+        val top = ((if (clear && !prefs.reducedMotion) peak.y else position.y) - params.height / 2f).roundToInt()
+        if (top != params.y) {
+            params.y = top
+            safelyUpdate()
         }
     }
 
-    private fun restoreChatPanelIfReady() {
-        if (resumePanelAfterChat && !PetInteractionMenu.chatVisible.value && layer.allowed && pet.isShown) {
-            resumePanelAfterChat = false
-            main.removeCallbacks(expireChatPanel)
-            showInteractionMenu()
+    private fun restoreBody() {
+        tucking = false
+        returning = false
+        pet.animate().setUpdateListener(null).cancel()
+        pet.translationX = 0f
+        pet.translationY = 0f
+        pet.scaleX = 1f
+        pet.scaleY = 1f
+        pet.alpha = 1f
+        if (attached && spaceAvailable) {
+            params.x = (position.x - params.width / 2f).roundToInt()
+            params.y = (position.y - params.height / 2f).roundToInt()
+            safelyUpdate()
+        }
+    }
+
+    private fun leaveEdge(jump: Boolean = false) {
+        if (returning) restoreBody()
+        if (!tucking && peek == null) return
+        val rim = peek?.rim
+        peek?.let { view ->
+            view.isClickable = false
+            runCatching { wm.removeViewImmediate(view) }
+        }
+        peek = null
+        restoreBody()
+        if (available) {
+            pet.visibility = View.VISIBLE
+            pet.resume()
+            main.removeCallbacks(motion)
+            main.post(motion)
+            if (jump && !prefs.reducedMotion && rim != null) {
+                val edge = rim.anchor(position, spaceArea)
+                returning = true
+                pet.scaleX = .56f
+                pet.scaleY = .56f
+                pet.translationX = rim.x * params.width * .25f
+                pet.translationY = rim.y * params.height * .25f
+                fun glide(t: Float) {
+                    params.x = (edge.x + (position.x - edge.x) * t - params.width / 2f).roundToInt()
+                    params.y = (edge.y + (position.y - edge.y) * t - params.height / 2f).roundToInt()
+                    safelyUpdate()
+                }
+                glide(0f)
+                pet.interact("jump")
+                pet.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
+                    .setDuration(215).setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .setUpdateListener { if (returning) glide(it.animatedFraction) }
+                    .withEndAction {
+                        returning = false
+                        pet.animate().setUpdateListener(null)
+                        lift(pet.extraLiftPx)
+                    }.start()
+            }
+            armIdle()
+        }
+    }
+
+    private fun tuck(rim: Rim) {
+        if (!canRest) return
+        val image = pet.edgeFace ?: return armIdle()
+        main.removeCallbacks(parkOnIdle)
+        resetPush()
+        cancelSnap()
+        stepApproval.clear()
+        route.clear()
+        pet.setAuthoredTravelAllowed(false)
+        if (dragging) {
+            dragging = false
+            savePosition()
+        }
+        tucking = true
+        pet.cancelContact()
+        val anchor = rim.anchor(position, spaceArea)
+        val size = (params.width * .51f).roundToInt().coerceIn((54 * resources.displayMetrics.density).roundToInt(),
+            (90 * resources.displayMetrics.density).roundToInt()).coerceAtMost(params.width)
+        val win = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            params.flags, PixelFormat.TRANSLUCENT).apply {
+            setTitle("CuteDog edge peek")
+            gravity = Gravity.TOP or Gravity.LEFT
+            alpha = params.alpha
+            x = (anchor.x - size / 2f + rim.x * (params.width - size) / 2f).roundToInt()
+            y = (anchor.y - size / 2f + rim.y * (params.height - size) / 2f).roundToInt()
+            if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
+        }
+        fun park() {
+            if (!tucking) return
+            val view = PeekHeadView(this, image, rim, prefs.name)
+            view.setOnClickListener { if (peek === view) leaveEdge(jump = true) }
+            try {
+                wm.addView(view, win)
+            } catch (_: WindowManager.BadTokenException) { leaveEdge(); return }
+            catch (_: WindowManager.InvalidDisplayException) { leaveEdge(); return }
+            catch (_: SecurityException) { stopSelf(); return }
+            peek = view
+            main.removeCallbacks(motion)
+            pet.visibility = View.GONE
+            pet.pause()
+            restoreBody()
+            if (!prefs.reducedMotion) {
+                view.scaleX = .76f
+                view.scaleY = .76f
+                view.animate().scaleX(1f).scaleY(1f).setInterpolator(android.view.animation.OvershootInterpolator(1.5f))
+                    .setDuration(210).start()
+            }
+        }
+        if (prefs.reducedMotion) { park(); return }
+        // Move the real, bounded window. Keep the saved home position for the return leap.
+        pet.animate().scaleX(.56f).scaleY(.56f).alpha(.1f)
+            .translationX(rim.x * params.width * .27f).translationY(rim.y * params.height * .27f)
+            .setDuration(270).setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
+            .setUpdateListener { animator ->
+                if (!tucking) return@setUpdateListener
+                val t = animator.animatedFraction
+                params.x = (position.x + (anchor.x - position.x) * t - params.width / 2f).roundToInt()
+                params.y = (position.y + (anchor.y - position.y) * t - params.height / 2f).roundToInt()
+                safelyUpdate()
+            }.withEndAction { park() }.start()
+    }
+
+    private fun reconcileVisibleState() {
+        val visible = available
+        dogReminders.setVisible(visible)
+        main.removeCallbacks(motion)
+        lastMotion = 0
+        if (!visible) {
+            resetPush()
+            leaveEdge()
+            dismissInteractionMenu()
+            pet.visibility = View.GONE
+            pet.pause()
+            cancelSnap()
+            dismissBubble()
+            main.removeCallbacks(parkOnIdle)
+        } else if (peek == null && !tucking) {
+            val showing = pet.visibility == View.VISIBLE
+            pet.visibility = View.VISIBLE
+            pet.resume()
+            main.post(motion)
+            if (!showing) {
+                if (bubble == null) dogReminders.display.value?.let(::updateReminder)
+                armIdle()
+            }
         }
     }
 
@@ -462,7 +620,9 @@ class OverlayService : Service() {
             catch (_: WindowManager.BadTokenException) { stopSelf(); return START_NOT_STICKY }
             catch (_: WindowManager.InvalidDisplayException) { stopSelf(); return START_NOT_STICKY }
         }
+        if (action == START_FROM_APP || action == RESET) leaveEdge()
         reconcileVisibleState()
+        if (action != PREPARE_VOICE) armIdle()
         activeOverlay = this
         pet.requestApplyInsets()
         return START_NOT_STICKY // The user starts again; no endless restart after revoking permission.
@@ -513,7 +673,8 @@ class OverlayService : Service() {
     private fun cancelSnap() { snapTask?.let(pet::removeCallbacks); snapTask = null }
     private fun savePosition() {
         prefs.xFraction = params.x.toFloat() / max(1, screenWidth - params.width)
-        prefs.yFraction = (params.y - insetTop).toFloat() / max(1, screenHeight - insetTop - insetBottom - params.height)
+        val ground = if (spaceAvailable) position.y - params.height / 2f else params.y.toFloat()
+        prefs.yFraction = (ground - insetTop) / max(1, screenHeight - insetTop - insetBottom - params.height)
     }
     private fun showInteractionMenu(): Boolean {
         if (!attached || !pet.isShown || bubble != null || dogReminders.display.value != null) return false
@@ -562,6 +723,7 @@ class OverlayService : Service() {
             menuOutsideTouch = outside
             wm.addView(panel, window)
             menu = panel
+            main.removeCallbacks(parkOnIdle)
             true
         } catch (_: SecurityException) {
             dismissInteractionMenu()
@@ -597,6 +759,7 @@ class OverlayService : Service() {
         val outside = menuOutsideTouch
         menu = null
         menuOutsideTouch = null
+        if (panel != null) armIdle()
         if (panel != null) {
             panel.stopVoice()
             runCatching { wm.removeViewImmediate(panel) }
@@ -605,11 +768,14 @@ class OverlayService : Service() {
     }
 
     private fun updateReminder(display: DogReminder?) {
-        if (display == null || dragging || !layer.allowed) {
+        if (display == null || dragging || !available) {
             dismissBubble()
+            if (display == null) armIdle()
             return
         }
         dismissInteractionMenu()
+        leaveEdge()
+        main.removeCallbacks(parkOnIdle)
         val task = display
         val view = PetBubbleView(this).apply {
             showReminder(task.title, task.clock())
@@ -619,7 +785,7 @@ class OverlayService : Service() {
         attachBubble(view, display)
     }
     private fun attachBubble(view: PetBubbleView, display: DogReminder) {
-        if (!layer.allowed || hidden || !spaceAvailable || !getSystemService(PowerManager::class.java).isInteractive || getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
+        if (!available) return
         cancelSnap()
         dismissBubble()
         route.clear()
@@ -675,6 +841,8 @@ class OverlayService : Service() {
     override fun onDestroy() {
         if (activeOverlay === this) activeOverlay = null
         bubbleScope.cancel()
+        hidden = true
+        leaveEdge()
         dogReminders.setVisible(false)
         dismissInteractionMenu()
         main.removeCallbacksAndMessages(null); stepApproval.clear(); cancelSnap(); dismissBubble(); pet.pause()
@@ -686,23 +854,13 @@ class OverlayService : Service() {
     }
     override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
         super.dump(fd, writer, args)
-        if (::pet.isInitialized) writer.println("CUTEDOG_METRICS_JSON:${pet.diagnosticSnapshot()}")
+        if (::pet.isInitialized) writer.println("CUTEDOG_METRICS_JSON:${pet.diagnosticSnapshot().put("edgePeek", peek?.rim?.name.orEmpty())}")
     }
     override fun onBind(intent: Intent?): IBinder? = null
     companion object {
         private var activeOverlay: OverlayService? = null
-        private var mainActivityVisible = false
-        internal fun setAppVisible(visible: Boolean) {
-            mainActivityVisible = visible
-            activeOverlay?.let { if (!it.prefs.aboveApps) it.reconcileVisibleState() }
-        }
-        internal fun refreshLayer(context: Context) {
-            val service = activeOverlay ?: return
-            if (context.packageName == service.packageName) service.reconcileVisibleState(refresh = true)
-        }
         internal fun dismissMenuForReview() {
             activeOverlay?.let {
-                it.resumePanelAfterChat = false
                 it.dismissInteractionMenu()
             }
         }

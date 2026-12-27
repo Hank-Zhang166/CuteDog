@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.Serializable
+import java.time.ZonedDateTime
 import java.util.UUID
 
 /** MainActivity is exported. Only hand it a one-use reference, never accept a transcript from an intent. */
@@ -51,22 +52,38 @@ internal data class VoiceReview(val action: VoiceAction, val id: String = UUID.r
             }
         }
 
-        suspend fun route(context: Context, text: String, status: (String) -> Unit): Boolean {
-            val action = parseVoiceAction(text) ?: return false
-            // Bare “X 在哪里” can also be a geography question. Only infer storage for known objects.
-            if (action is ItemVoice && action.place == null && !itemQuestion.containsMatchIn(text)) {
-                val known = withContext(Dispatchers.IO) {
-                    try { ItemSpot.search(ItemStore.get(context).list(), action.name).isNotEmpty() }
-                    catch (_: android.database.SQLException) { false }
+        suspend fun route(
+            context: Context, text: String, status: (String) -> Unit, voice: Boolean = true,
+            command: VoiceAction? = parseVoiceAction(text), history: ChatRepository? = null,
+            onAnswer: (LocalAnswer) -> Unit = {}
+        ): Boolean {
+            val action = command ?: return false
+            val answer = if (action.isQuestion()) {
+                try {
+                    withContext(Dispatchers.IO) {
+                        val now = ZonedDateTime.now()
+                        if (action is ChoiceVoice) action.drawOnce(context, now) else action.answer(context, text, now)
+                    } ?: return false
+                } catch (e: CancellationException) { throw e }
+                catch (_: Exception) {
+                    // Never fall through to an invented model answer when local storage is unavailable.
+                    val error = "暂时读取不了本机记录，稍后再试试吧。"
+                    LocalAnswer(error, error)
                 }
-                if (!known) return false
-            }
+            } else null
             val recorded = try {
-                withContext(Dispatchers.IO) { ChatRepository(context).addVoiceCommand(text) }
+                withContext(Dispatchers.IO) { (history ?: ChatRepository(context)).addVoiceCommand(text, voice, answer?.text) }
                 true
             } catch (e: CancellationException) { throw e }
             catch (_: Exception) { false }
             withContext(Dispatchers.Main.immediate) {
+                if (answer != null) {
+                    val result = if (recorded) answer else LocalAnswer(answer.text + "\n本次未能写入聊天记录。",
+                        "本次未能写入聊天记录。", saved = false)
+                    status(result.text)
+                    onAnswer(result)
+                    return@withContext
+                }
                 status(when {
                     !recorded -> "本次指令未能写入聊天记录。"
                     else -> "正在打开对应工具。若未自动弹出，可到「陪伴」点「查看指令」。"
@@ -76,6 +93,11 @@ internal data class VoiceReview(val action: VoiceAction, val id: String = UUID.r
             return true
         }
 
-        private val itemQuestion = Regex("放|收|藏|我的|找找|找一下|护照|钥匙|证件|身份证|银行卡|耳机|充电器|眼镜|手机|钱包|雨伞")
+        // Reopening a conversation must not draw a second meal.
+        fun fromHistory(action: VoiceAction): VoiceAction = when {
+            action is ChoiceVoice && action.op == ChoiceOp.DRAW -> action.copy(op = ChoiceOp.OPEN)
+            action is LocalQuestion && action.kind == QuestionKind.PACKING -> ChoiceVoice(ChoiceOp.OPEN, action.keyword)
+            else -> action
+        }
     }
 }

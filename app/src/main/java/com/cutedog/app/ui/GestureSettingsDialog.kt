@@ -46,7 +46,7 @@ internal fun GestureSettingsDialog(onDismiss: () -> Unit) {
                     SoftCard(Modifier.fillMaxWidth()) {
                         Text("轻点身上的动作", style = MaterialTheme.typography.titleMedium)
                         Text("头、爪和尾巴各有反应。这里选择轻点躯干时的动作。双击打开互动菜单。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                        GestureOptions(tap, listOf("pet" to "摸摸", "wave" to "打招呼", "cuddle" to "抱抱")) { tap = it }
+                        GestureOptions(tap, listOf("pet" to "摸摸", "wave" to "站起来", "cuddle" to "抱抱")) { tap = it }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("识别轻抚动作", modifier = Modifier.weight(1f))
                             CreamSwitch(petting, { petting = it })

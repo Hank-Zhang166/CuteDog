@@ -1,7 +1,6 @@
 package com.cutedog.app.voice.doubao
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -36,34 +35,11 @@ internal class DoubaoRealtimeClient(
         audio: ReceiveChannel<ByteArray>,
         consumeTranscript: suspend (String) -> Boolean = { false },
         onEvent: suspend (DoubaoEvent) -> Unit,
-    ) = coroutineScope {
-        require(voiceKey.isNotBlank()) { "请先填写豆包实时语音密钥。" }
-        val incoming = Channel<Incoming>(128)
-        val request = Request.Builder().url(DoubaoRealtimeProtocol.ENDPOINT)
-            .header("X-Api-Key", voiceKey).build()
-        val socket = sockets.newWebSocket(request, listener(incoming))
-        var connected = false
-        var successful = false
-        var sending: Job? = null
-        try {
-            socket.sendEvent(DoubaoRealtimeProtocol.createSession(instructions, history, searchKey))
-            val ready = withTimeoutOrNull(10_000) {
-                var accepted = false
-                while (!accepted) {
-                    val frame = incoming.receive()
-                    if (frame is Incoming.Message) when (DoubaoRealtimeProtocol.read(frame.json)) {
-                        ServerEvent.Connected -> accepted = true
-                        ServerEvent.Closed -> throw IOException("豆包实时语音会话已断开。")
-                        else -> Unit
-                    }
-                }
-                true
-            }
-            if (ready != true) throw IOException("连接豆包实时语音超时，请检查网络后再试。")
-            connected = true
+    ) = session(voiceKey, DoubaoRealtimeProtocol.createSession(instructions, history, searchKey)) { socket, incoming ->
+        coroutineScope {
             onEvent(DoubaoEvent.Ready)
 
-            sending = launch(Dispatchers.Default) {
+            val sending = launch(Dispatchers.Default) {
                 socket.sendAudio(audio)
                 socket.sendEvent(DoubaoRealtimeProtocol.event("input_audio_buffer.commit"))
                 socket.sendEvent(DoubaoRealtimeProtocol.event("input_audio_mute.commit"))
@@ -92,9 +68,67 @@ internal class DoubaoRealtimeClient(
             if (finished != true) throw IOException("等待小狗回复超时，请稍后再试。")
             sending.join()
             // A local command needs no model reply. Cancel any audio still being generated.
-            successful = !turn.consumed
+            !turn.consumed
+        }
+    }
+
+    /** A separate synthesis-only session cannot accidentally play queued model PCM or search the web. */
+    suspend fun speakLocal(voiceKey: String, text: String, play: suspend (ByteArray) -> Unit) {
+        require(text.isNotBlank() && text.length <= 200)
+        val config = DoubaoRealtimeProtocol.createSession("只朗读指定文本。", emptyList(), "")
+        session(voiceKey, config) { socket, incoming ->
+            socket.sendEvent(DoubaoRealtimeProtocol.event("speech_text_buffer.replacement.append").put("text", text))
+            socket.sendEvent(DoubaoRealtimeProtocol.event("speech_text_buffer.replacement.commit").put("text", ""))
+            val finished = withTimeoutOrNull(20_000) {
+                var bytes = 0
+                while (true) {
+                    val frame = incoming.receive() as? Incoming.Message ?: continue
+                    when (val event = DoubaoRealtimeProtocol.read(frame.json)) {
+                        is ServerEvent.Audio -> if (event.bytes.isNotEmpty()) {
+                            bytes += event.bytes.size
+                            if (bytes > 20 * DoubaoRealtimeProtocol.OUTPUT_RATE * 2) throw IOException("豆包朗读过长。")
+                            play(event.bytes)
+                        }
+                        ServerEvent.AudioDone -> break
+                        ServerEvent.Closed, ServerEvent.Canceled -> throw IOException("豆包朗读已中断。")
+                        else -> Unit
+                    }
+                }
+                bytes > 0
+            }
+            if (finished != true) throw IOException("豆包未能完成朗读。")
+            true
+        }
+    }
+
+    private suspend fun session(
+        voiceKey: String, session: JSONObject, exchange: suspend (WebSocket, Channel<Incoming>) -> Boolean
+    ) {
+        require(voiceKey.isNotBlank()) { "请先填写豆包实时语音密钥。" }
+        val incoming = Channel<Incoming>(128)
+        val request = Request.Builder().url(DoubaoRealtimeProtocol.ENDPOINT)
+            .header("X-Api-Key", voiceKey).build()
+        val socket = sockets.newWebSocket(request, listener(incoming))
+        var connected = false
+        var successful = false
+        try {
+            socket.sendEvent(session)
+            val ready = withTimeoutOrNull(10_000) {
+                var accepted = false
+                while (!accepted) {
+                    val frame = incoming.receive()
+                    if (frame is Incoming.Message) when (DoubaoRealtimeProtocol.read(frame.json)) {
+                        ServerEvent.Connected -> accepted = true
+                        ServerEvent.Closed -> throw IOException("豆包实时语音会话已断开。")
+                        else -> Unit
+                    }
+                }
+                true
+            }
+            if (ready != true) throw IOException("连接豆包实时语音超时，请检查网络后再试。")
+            connected = true
+            successful = exchange(socket, incoming)
         } finally {
-            sending?.cancel()
             var acknowledged = false
             if (connected) withContext(NonCancellable) {
                 if (!successful) socket.send(DoubaoRealtimeProtocol.event("response.cancel").toString())

@@ -16,8 +16,8 @@ internal object PetInteractionMenu {
     val actions = listOf(
         Action("ball", "投球"), Action("treat", "喂食"),
         Action("pet", "摸摸"), Action("cuddle", "抱抱"),
-        Action("wave", "打招呼"), Action("touch_tail", "摇尾巴"),
-        Action("jump", "蹦一下"), Action("trot", "慢跑"),
+        Action("wave", "站起来"), Action("touch_tail", "摇尾巴"),
+        Action("jump", "跳高高"), Action("trot", "慢跑"),
         Action("call", "呼唤"), Action("sleep", "陪我休息"),
     )
 }

@@ -29,6 +29,8 @@ data class ClipPlaybackFrame(
 class FrameClipPlayer(context: Context) : Closeable {
     private data class Loaded(val manifest: ClipManifest, val loader: BitmapFrameLoader,
         val regions: PetTouchRegions, val motion: CoatMotion?)
+    @Volatile internal var edgeFace: Bitmap? = null
+        private set
     private val loaded = AtomicReference<Loaded?>()
     private val startupError = AtomicReference<String?>()
     private val initWorker = Executors.newSingleThreadExecutor { Thread(it, "CuteDog-clip-manifest").apply { isDaemon = true } }
@@ -86,6 +88,10 @@ class FrameClipPlayer(context: Context) : Closeable {
                     CoatMotion(app.resources.openRawResource(R.raw.coat_motion), manifest, bytes)
                 } catch (_: IllegalArgumentException) { null }
                 val loader = CompactFrameIndex.openLoader(assets, manifest, bytes)
+                // Front-facing smile in the original turn, resolved through the same compact index as playback.
+                manifest.clips["turn"]?.frames?.getOrNull(28)?.let { path ->
+                    edgeFace = try { loader.still(path) } catch (_: Exception) { null }
+                }
                 if (memoryPressure) loader.trimMemory()
                 if (closed) loader.close() else {
                     loaded.set(Loaded(manifest, loader, regions, motion))

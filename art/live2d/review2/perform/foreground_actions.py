@@ -151,6 +151,11 @@ def feature_points(p):
         (9, [(-8, -2), (7, -4), (2, 9)]),
     ]:
         extra.extend(p[index] + ofs for ofs in offsets)
+    # On rising, both front paws are free. Use the hind feet as the only
+    # floor constraints and lock a small patch around the second set of pads.
+    if len(p) > 12:
+        extra.extend(p[12] + ofs for ofs in [(-9, 0), (7, 0), (0, 9)])
+        return np.vstack((p, extra, STATIC))
     return np.vstack((p, extra, FIXED, STATIC))
 
 
@@ -162,6 +167,18 @@ def field(now, rest):
 
 def warp(im, now, rest):
     df = field(feature_points(now), feature_points(rest))
+    if len(now) > 12:
+        # Each pad follows its own wrist as a rigid contact surface. Free
+        # the outside edge of the fur gradually towards the elbow.
+        for j in (9, 12):
+            a = rest[j+1] - rest[j]
+            b = now[j+1] - now[j]
+            angle = np.arctan2(a[1], a[0]) - np.arctan2(b[1], b[0])
+            c, s = np.cos(angle)-1, np.sin(angle)
+            dx, dy = X - now[j,0], Y - now[j,1]
+            rigid = np.stack((c*dx - s*dy, s*dx + c*dy), axis=-1) + rest[j] - now[j]
+            w = ease((35 - np.hypot(dx, dy))/15)
+            df += w[:, :, None] * (rigid - df)
     return rem(im, X + df[:, :, 0], Y + df[:, :, 1])
 
 
@@ -278,7 +295,12 @@ def between(a, b, pa, pb, t):
     owner = qa if t < 0.5 else qb
     opaque = (qa[:, :, 3] > 0.94) & (qb[:, :, 3] > 0.94)
     masks = np.zeros_like(X)
-    for i, rx, ry in [(0, 6, 5), (1, 10, 7), (2, 12, 9), (3, 8, 6), (9, 15, 13)]:
+    landmarks = [(0, 6, 5), (1, 10, 7), (2, 12, 9), (3, 8, 6), (9, 15, 13)]
+    if len(q) > 12:
+        # The second paw turns from claws to pads in profile. Keep the
+        # complete paw with its owner instead of dissolving through it.
+        landmarks += [(12, 27, 25), (9, 21, 20), (2, 26, 17), (3, 18, 12)]
+    for i, rx, ry in landmarks:
         cx, cy = q[i]
         masks = np.maximum(
             masks, ease((1.45 - ((X - cx) / rx) ** 2 - ((Y - cy) / ry) ** 2) / 0.65)
@@ -333,26 +355,85 @@ def seat_bridge(directory, indices):
     return draw
 
 
+def standing_wave(dest):
+    """Raise the hips, unfold both hocks and wave above the chest.
+
+    These three paintings expose the belly and second hind paw that are
+    hidden in the seated atlas. Map all of them onto the same floor contacts.
+    Frames 18 and 45 are the original seated anchors.
+    """
+    sheet = pm(Image.open(HERE / "stand-wave.png").convert("RGBA"))
+    # Eyes, nose, mouth, chin, ear tips, shoulder line, two paw/wrist/elbow
+    # chains, both hind feet, knee and three points on the curled tail.
+    seated = np.array([
+        (166,149),(203,163),(165,173),(201,188),(166,209),(198,78),(248,94),
+        (143,260),(263,229),(105,206),(112,233),(135,273),
+        (209,330),(206,353),(222,377),(198,413),(267,413),
+        (288,345),(331,260),(401,350),(353,406),
+    ], float)
+    lifted = [
+        [(298,257),(351,281),(291,290),(352,313),(285,346),(360,157),(439,200),
+         (233,406),(430,386),(188,321),(191,358),(203,417),
+         (319,486),(327,521),(362,539),(313,676),(430,678),
+         (472,563),(519,401),(604,535),(550,626)],
+        [(1019,132),(1077,156),(1016,165),(1078,189),(1010,223),(1070,29),(1156,71),
+         (971,299),(1142,284),(898,195),(904,234),(921,301),
+         (1041,345),(1049,373),(1081,399),(982,672),(1125,679),
+         (1133,539),(1213,356),(1273,452),(1228,521)],
+        [(1745,116),(1804,140),(1746,145),(1797,171),(1745,200),(1801,14),(1887,59),
+         (1696,280),(1864,263),(1644,175),(1652,217),(1663,274),
+         (1812,234),(1796,267),(1796,322),(1731,667),(1827,671),
+         (1824,524),(1917,328),(1979,435),(1928,499)],
+    ]
+    poses = {}
+    for key, scale, left, floor, points in zip(
+        ("gather", "up", "reach"), (.625, .592, .586), (313,982,1731), (697,697,694), lifted
+    ):
+        pixels = rem(sheet, (X - 198) / scale + left, (Y - 426) / scale + floor)
+        # Reject stray coverage from the adjacent atlas cells.
+        pixels[(X < 61) | (X > 439)] = 0
+        pins = (np.array(points, float) - [left,floor]) * scale + [198,426]
+        grounded = pins.copy()
+        grounded[15:17] = seated[15:17]
+        poses[key] = warp(pixels, grounded, pins), grounded
+
+    for key, i in (("start", 18), ("end", 45)):
+        poses[key] = pm(Image.open(dest / f"{i:05}.webp").convert("RGBA")), seated
+
+    # On the second beat open the waving arm round the elbow, countering
+    # the movement with the torso. The planted toes stay exactly in place.
+    art, top = poses["reach"]
+    swing = top.copy()
+    swing[:9] += [5,3]
+    for j, angle in [(9,-.32), (12,.24)]:
+        limb = top[j:j+2] - top[j+2]
+        c, s = np.cos(angle), np.sin(angle)
+        swing[j:j+2] = limb @ [[c,s],[-s,c]] + top[j+2]
+    swing[18:] += [8,-4]
+    poses["open"] = warp(art, swing, top), swing
+    keys = [(18,"start"), (22,"gather"), (26,"up"), (30,"reach"),
+            (33,"open"), (36,"reach"), (39,"up"), (42,"gather"), (45,"end")]
+    for (f0, src), (f1, dst) in zip(keys, keys[1:]):
+        a, pa = poses[src]
+        b, pb = poses[dst]
+        for frame in range(max(19, f0), f1):
+            t = (frame - f0) / (f1 - f0)
+            blend = ease(t) if src in ("reach","open") and dst in ("open","reach") else t
+            v = between(a, b, pa, pb, blend)
+            Image.fromarray(straight(v)).save(dest / f"{frame:05}.webp", lossless=True, method=1, exact=True)
+
+
 def wave(base, dest):
     dest.mkdir(exist_ok=True, parents=True)
     atlas = Image.open(HERE / "wave-reference.png").convert("RGBA")
     reg, m = registered(atlas, Image.open(base / "00008.webp").convert("RGBA"))
     reg["end"] = pm(Image.open(base / "00040.webp").convert("RGBA"))
     m["end"] = m["sit"]
-    qp = m["C"].copy()
-    qp[9] += [9, -8]
-    qp[10] += [5, -3]
-    qp[3] += [1, -1]
-    reg["high"] = warp(reg["C"], qp, m["C"])
-    m["high"] = qp
     keys = [
         (8, "sit"),
         (12, "A"),
         (15, "B"),
         (18, "C"),
-        (21, "high"),
-        (24, "C"),
-        (27, "high"),
         (29, "C"),
         (33, "B"),
         (37, "A"),
@@ -362,7 +443,9 @@ def wave(base, dest):
     rise = seat_bridge(base, [48, 46, 45, 43, 42, 40])
     for src in sorted(base.glob("*.webp")):
         i = int(src.stem)
-        out = dest / src.name
+        if 18 < i < 29:
+            continue
+        out = dest / f"{i if i <= 18 else i+16:05}.webp"
         if i in (0, 8, 40, 48):
             shutil.copyfile(src, out)
             continue
@@ -376,6 +459,7 @@ def wave(base, dest):
         t = (i - f0) / (f1 - f0)
         v = between(reg[s], reg[e], m[s], m[e], t)
         Image.fromarray(straight(v)).save(out, lossless=True, method=1, exact=True)
+    standing_wave(dest)
 
 
 def hop(dest):
@@ -388,31 +472,45 @@ def hop(dest):
     for i in range(27):
         st = gait.neutral()
         b = st["b"]
-        front = 0.0
+        st["stride"] = gait.B(i / 26)
+        def beat(t, start, peak, end):
+            phase = (t - start) / (peak - start) if t < peak else (end - t) / (end - peak)
+            return gait.unit(np.clip(phase, 0, 1))
+
+        spring = beat(i, 4, 8, 13)
+        brace = beat(i, 14, 18, 22)
         lift = 0.0
         if i < 7:
             u = i / 7
-            b["cy"] = 9.3 * gait.B(u) - 1.6 * gait.unit(u)
-            b["angle"] = 0.019 * gait.B(u)
-            b["head"] = -0.016 * gait.B(u)
+            b["cy"] = 13 * gait.B(u) - 1.6 * gait.unit(u)
+            b["head"] = -0.042 * gait.B(u)
         elif i <= 19:
             u = (i - 7) / 12
-            front = gait.B(u)
             lift = 63 * 4 * u * (1 - u)
             b["cy"] = -1.6 - 0.97 * lift
-            b["angle"] = -0.063 * np.sin(2 * np.pi * u)
-            b["tail"] = 0.09 * front
-            b["head"] = -0.052 * front
+            b["tail"] = 0.13 * gait.B(u)
+            b["head"] = -0.036 * gait.B(u)
         else:
             u = (i - 19) / 7
-            b["cy"] = -1.6 * (1 - gait.unit(u)) + 11.2 * gait.B(u)
-            b["angle"] = -0.021 * gait.B(u)
+            b["cy"] = -1.6 * (1 - gait.unit(u)) + 14 * gait.B(u)
+        b["angle"] = .067 * spring - .065 * brace
+        b["head"] += .045 * spring - .06 * brace
         for k, points in gait.LEG.items():
-            fore = k[0] == "f"
-            toe = points[-1] + gait.z(
-                (-10 if fore else 6) * front, -lift - (20 if fore else 12) * front
-            )
-            st["legs"][k] = (toe, lift < 0.05, 0.35 * front, 0)
+            # The forefeet leave first and reach ahead for landing. The
+            # rear pair push, gather under the belly, then settle last.
+            phase = i + (.35 if k[1] == "f" else -.35)
+            if k[0] == "f":
+                fold = beat(phase, 4, 11, 17)
+                stretch = beat(phase, 10, 15, 19)
+                dx, dy = 7 * fold - 29 * stretch, 32 * fold + 17 * stretch
+                angle = -.45 * fold + .40 * stretch
+            else:
+                kick = beat(phase, 7, 10, 14)
+                fold = beat(phase, 10, 15, 21)
+                dx, dy = 9 * kick - 16 * fold, 7 * kick + 24 * fold
+                angle = -.16 * kick + .31 * fold
+            toe = points[-1] + gait.z(dx, -lift - dy)
+            st["legs"][k] = (toe, lift + dy < 0.05, angle, 0)
         st["neutral"] = i in (0, 1, 25, 26)
         Image.fromarray(rig.render(st)).save(
             dest / f"{i:05}.webp", lossless=True, method=1, exact=True

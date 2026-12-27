@@ -29,7 +29,7 @@ internal object CareMotion {
                 rest((t * 56f - 37f) / 19f, sleeping = true)
             "wake" -> wake(t * 57f)
             "belly_up" -> belly(t * 109f)
-            "wave" -> wave(t * 48f)
+            "wave" -> wave(t * 64f)
             "groom" -> groom(t * 125f)
             "scratch" -> scratch(t * 83f)
             "lick_paw" -> lick(t * 213f)
@@ -187,17 +187,25 @@ internal object CareMotion {
 
     private fun wave(f: Float): CarePose {
         if (f < 8f) return seat(f / 8f, false, .42f)
-        if (f > 40f) return seat((f - 40f) / 8f, true, .42f)
-        val balance = hold(f, 8f, 16f, 31f, 40f)
-        val hello = beat(f, 15f, 21f, 25f) + .82f * beat(f, 24f, 27f, 33f)
-        val lag = beat(f, 19f, 23f, 27f) + .8f * beat(f, 26f, 30f, 35f)
-        val setDown = beat(f, 32f, 37f, 40f)
+        if (f > 56f) return seat((f - 56f) / 8f, true, .42f)
+        // Transfer the centre of mass above both hind paws. Counter the
+        // forelimbs with the pelvis, then absorb the return on bent knees.
+        val balance = hold(f, 8f, 16f, 46f, 56f)
+        val upright = hold(f, 21f, 27f, 38f, 43f)
+        val preload = beat(f, 13f, 20f, 25f)
+        val spring = beat(f, 20f, 26f, 31f)
+        val hello = beat(f, 28f, 33f, 38f)
+        val lag = beat(f, 31f, 36f, 40f)
+        val setDown = beat(f, 39f, 44f, 49f)
         return CarePose(
-            dx = 3.8f * balance - 1.8f * hello, dy = -2.6f * hello + 2.2f * setDown,
-            roll = .019f * balance, nod = .033f * hello - .027f * lag,
-            lean = -2f * lag, ear = 3.6f * lag - 3.9f * balance,
+            dx = 3.8f * balance - 4f * hello + 2.5f * lag,
+            dy = 4f * preload - 3f * spring + 3f * lag + 5f * setDown,
+            roll = .019f * balance - .043f * hello + .022f * lag,
+            nod = .035f * spring - .052f * hello + .044f * lag,
+            lean = -2f * lag, ear = 3.6f * spring - 3f * hello + 2.7f * setDown,
             shoulder = -1.7f * hello + 1.9f * setDown,
-            pivotX = 186f + 12f * balance, pivotY = 216f
+            pivotX = 186f + 12f * balance + 28f * upright,
+            pivotY = 216f - 57f * upright, earTop = 78f - 54f * upright
         )
     }
 

@@ -14,6 +14,16 @@ internal data class StridePose(
 internal object StrideMotion {
     private val neutral = StridePose()
 
+    // Additional altitude outside the 512 px painting. The two pieces of
+    // the forward jump share one parabola, including their join at frame 16.
+    fun windowLift(name: String, frame: Float): Float = when (name) {
+        "hop" -> 80f * arc(frame, 7f, 19f)
+        "jump", "jump_takeoff" -> 65f * arc(frame, 9f, 21f)
+        "land" -> 65f * arc(frame + 16f, 9f, 21f)
+        "rebound" -> 32f * arc(frame, 5f, 13f) + 12f * arc(frame, 19f, 25f)
+        else -> 0f
+    }
+
     // The baked shoulder follows these parabolas. Only the change since the decoded
     // frame is added to the mesh, so integral frames and split landings stay aligned.
     fun height(name: String, f: Float): Float = when (name) {

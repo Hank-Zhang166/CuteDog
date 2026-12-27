@@ -24,19 +24,19 @@
   },
   "trot_left": {
    "file": "frames/trot/00000.png",
-   "rgbaSha256": "ee63355cbb40aa0e635d582ced112b0c32a8a166f15bc9b0fe40a9bffa35e0fb"
+   "rgbaSha256": "946911113d3a19b96465e6b9204cb661828006dc62c78a9d665abd5d624e44da"
   },
   "trot_right": {
    "file": "frames/trot_right/00000.png",
-   "rgbaSha256": "878b25c451655a5c12a8016d2a19adee5019d03fe74a23716a326c076f0ae290"
+   "rgbaSha256": "4ac5b8e5b5aaa1ddec6784ee47aabf8383661f9b11cb21dc96ca3f4f2bf687c2"
   },
   "walk_left": {
    "file": "frames/trot_to_walk/00018.png",
-   "rgbaSha256": "a0bf059ef424506a00e1777a4ffcd8ab75f20d887e329a47dd0bb0a867fbe525"
+   "rgbaSha256": "407a9119a2c7dd6f1472c6405e4bd60e4f4891aa4f221093622aa9f94b1dd3a1"
   },
   "walk_right": {
    "file": "frames/trot_to_walk_right/00018.png",
-   "rgbaSha256": "9a3035e69dead290521c0b5a071d008722f19df23a80e75091f45bfe4e934b6d"
+   "rgbaSha256": "48879b788b64ff337b2e1299520cde14e7e8e5ca4ac75e25484a303fc8e3ec43"
   }
  },
  "clips": {
@@ -642,8 +642,8 @@
    "direction": "left",
    "entryPose": "trot_left",
    "exitPose": "trot_left",
-   "entryRgbaSha256": "ee63355cbb40aa0e635d582ced112b0c32a8a166f15bc9b0fe40a9bffa35e0fb",
-   "exitRgbaSha256": "ee63355cbb40aa0e635d582ced112b0c32a8a166f15bc9b0fe40a9bffa35e0fb",
+   "entryRgbaSha256": "946911113d3a19b96465e6b9204cb661828006dc62c78a9d665abd5d624e44da",
+   "exitRgbaSha256": "946911113d3a19b96465e6b9204cb661828006dc62c78a9d665abd5d624e44da",
    "projectedTravel": [
     0.0107421875,
     0.0107421875,
@@ -674,8 +674,8 @@
    "direction": "right",
    "entryPose": "trot_right",
    "exitPose": "trot_right",
-   "entryRgbaSha256": "878b25c451655a5c12a8016d2a19adee5019d03fe74a23716a326c076f0ae290",
-   "exitRgbaSha256": "878b25c451655a5c12a8016d2a19adee5019d03fe74a23716a326c076f0ae290",
+   "entryRgbaSha256": "4ac5b8e5b5aaa1ddec6784ee47aabf8383661f9b11cb21dc96ca3f4f2bf687c2",
+   "exitRgbaSha256": "4ac5b8e5b5aaa1ddec6784ee47aabf8383661f9b11cb21dc96ca3f4f2bf687c2",
    "projectedTravel": [
     0.0107421875,
     0.0107421875,
@@ -706,8 +706,8 @@
    "direction": "left",
    "entryPose": "trot_left",
    "exitPose": "walk_left",
-   "entryRgbaSha256": "ee63355cbb40aa0e635d582ced112b0c32a8a166f15bc9b0fe40a9bffa35e0fb",
-   "exitRgbaSha256": "a0bf059ef424506a00e1777a4ffcd8ab75f20d887e329a47dd0bb0a867fbe525",
+   "entryRgbaSha256": "946911113d3a19b96465e6b9204cb661828006dc62c78a9d665abd5d624e44da",
+   "exitRgbaSha256": "407a9119a2c7dd6f1472c6405e4bd60e4f4891aa4f221093622aa9f94b1dd3a1",
    "projectedTravel": [
     0.010735731199,
     0.010692439549,
@@ -740,8 +740,8 @@
    "direction": "right",
    "entryPose": "trot_right",
    "exitPose": "walk_right",
-   "entryRgbaSha256": "878b25c451655a5c12a8016d2a19adee5019d03fe74a23716a326c076f0ae290",
-   "exitRgbaSha256": "9a3035e69dead290521c0b5a071d008722f19df23a80e75091f45bfe4e934b6d",
+   "entryRgbaSha256": "4ac5b8e5b5aaa1ddec6784ee47aabf8383661f9b11cb21dc96ca3f4f2bf687c2",
+   "exitRgbaSha256": "48879b788b64ff337b2e1299520cde14e7e8e5ca4ac75e25484a303fc8e3ec43",
    "projectedTravel": [
     0.010735731199,
     0.010692439549,
@@ -993,8 +993,8 @@
    "direction": "left",
    "entryPose": "walk_left",
    "exitPose": "walk_left",
-   "entryRgbaSha256": "a0bf059ef424506a00e1777a4ffcd8ab75f20d887e329a47dd0bb0a867fbe525",
-   "exitRgbaSha256": "a0bf059ef424506a00e1777a4ffcd8ab75f20d887e329a47dd0bb0a867fbe525",
+   "entryRgbaSha256": "407a9119a2c7dd6f1472c6405e4bd60e4f4891aa4f221093622aa9f94b1dd3a1",
+   "exitRgbaSha256": "407a9119a2c7dd6f1472c6405e4bd60e4f4891aa4f221093622aa9f94b1dd3a1",
    "projectedTravel": [
     0.00634765625,
     0.00634765625,
@@ -1033,8 +1033,8 @@
    "direction": "right",
    "entryPose": "walk_right",
    "exitPose": "walk_right",
-   "entryRgbaSha256": "9a3035e69dead290521c0b5a071d008722f19df23a80e75091f45bfe4e934b6d",
-   "exitRgbaSha256": "9a3035e69dead290521c0b5a071d008722f19df23a80e75091f45bfe4e934b6d",
+   "entryRgbaSha256": "48879b788b64ff337b2e1299520cde14e7e8e5ca4ac75e25484a303fc8e3ec43",
+   "exitRgbaSha256": "48879b788b64ff337b2e1299520cde14e7e8e5ca4ac75e25484a303fc8e3ec43",
    "projectedTravel": [
     0.00634765625,
     0.00634765625,
@@ -1074,7 +1074,7 @@
    "entryPose": "stand_left",
    "exitPose": "walk_left",
    "entryRgbaSha256": "5fda7dd2adff5817b3041b94aa8e2f6d0c2ac7ddc4415581fa352f01d05f7600",
-   "exitRgbaSha256": "a0bf059ef424506a00e1777a4ffcd8ab75f20d887e329a47dd0bb0a867fbe525",
+   "exitRgbaSha256": "407a9119a2c7dd6f1472c6405e4bd60e4f4891aa4f221093622aa9f94b1dd3a1",
    "projectedTravel": [
     3.16543e-05,
     0.000153103453,
@@ -1107,7 +1107,7 @@
    "entryPose": "stand_right",
    "exitPose": "walk_right",
    "entryRgbaSha256": "25a5c6bf9bc7d5db5fd2d96fa3d009ef21ea593c4810050ce0a983b0bb995bcb",
-   "exitRgbaSha256": "9a3035e69dead290521c0b5a071d008722f19df23a80e75091f45bfe4e934b6d",
+   "exitRgbaSha256": "48879b788b64ff337b2e1299520cde14e7e8e5ca4ac75e25484a303fc8e3ec43",
    "projectedTravel": [
     3.16543e-05,
     0.000153103453,
@@ -1139,7 +1139,7 @@
    "direction": "left",
    "entryPose": "walk_left",
    "exitPose": "stand_left",
-   "entryRgbaSha256": "a0bf059ef424506a00e1777a4ffcd8ab75f20d887e329a47dd0bb0a867fbe525",
+   "entryRgbaSha256": "407a9119a2c7dd6f1472c6405e4bd60e4f4891aa4f221093622aa9f94b1dd3a1",
    "exitRgbaSha256": "5fda7dd2adff5817b3041b94aa8e2f6d0c2ac7ddc4415581fa352f01d05f7600",
    "projectedTravel": [
     0.00632643836,
@@ -1172,7 +1172,7 @@
    "direction": "right",
    "entryPose": "walk_right",
    "exitPose": "stand_right",
-   "entryRgbaSha256": "9a3035e69dead290521c0b5a071d008722f19df23a80e75091f45bfe4e934b6d",
+   "entryRgbaSha256": "48879b788b64ff337b2e1299520cde14e7e8e5ca4ac75e25484a303fc8e3ec43",
    "exitRgbaSha256": "25a5c6bf9bc7d5db5fd2d96fa3d009ef21ea593c4810050ce0a983b0bb995bcb",
    "projectedTravel": [
     0.00632643836,
@@ -1205,8 +1205,8 @@
    "direction": "left",
    "entryPose": "walk_left",
    "exitPose": "trot_left",
-   "entryRgbaSha256": "a0bf059ef424506a00e1777a4ffcd8ab75f20d887e329a47dd0bb0a867fbe525",
-   "exitRgbaSha256": "ee63355cbb40aa0e635d582ced112b0c32a8a166f15bc9b0fe40a9bffa35e0fb",
+   "entryRgbaSha256": "407a9119a2c7dd6f1472c6405e4bd60e4f4891aa4f221093622aa9f94b1dd3a1",
+   "exitRgbaSha256": "946911113d3a19b96465e6b9204cb661828006dc62c78a9d665abd5d624e44da",
    "projectedTravel": [
     0.006522614103,
     0.006871059828,
@@ -1239,8 +1239,8 @@
    "direction": "right",
    "entryPose": "walk_right",
    "exitPose": "trot_right",
-   "entryRgbaSha256": "9a3035e69dead290521c0b5a071d008722f19df23a80e75091f45bfe4e934b6d",
-   "exitRgbaSha256": "878b25c451655a5c12a8016d2a19adee5019d03fe74a23716a326c076f0ae290",
+   "entryRgbaSha256": "48879b788b64ff337b2e1299520cde14e7e8e5ca4ac75e25484a303fc8e3ec43",
+   "exitRgbaSha256": "4ac5b8e5b5aaa1ddec6784ee47aabf8383661f9b11cb21dc96ca3f4f2bf687c2",
    "projectedTravel": [
     0.006522614103,
     0.006871059828,

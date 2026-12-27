@@ -96,8 +96,8 @@ private val memoVerb = Regex(
 private const val NUM = """[零〇一二两三四五六七八九十\d]{1,3}"""
 private const val WEEKDAY = """(?:下下|下|本|这)?(?:个)?(?:周|星期|礼拜)[一二三四五六日天1-7]"""
 private const val CALENDAR = """(?:[零〇一二三四五六七八九\d]{4}年)?${NUM}月${NUM}[日号]|\d{4}[-/]\d{1,2}[-/]\d{1,2}"""
-private const val DAY = """今天|明天|大?后天|[今明](?:早上?|晚上?)|$WEEKDAY|$CALENDAR"""
-private const val PERIOD = """凌晨|早上|上午|中午|下午|晚上|傍晚|早|晚"""
+internal const val DAY = """今天|明天|大?后天|[今明](?:早上?|晚上?)|$WEEKDAY|$CALENDAR"""
+internal const val PERIOD = """凌晨|早上|上午|中午|下午|晚上|傍晚|早|晚"""
 private val dayPrefix = Regex("""(?:在|于)?(?:(?:$DAY)(?:\s*(?:$PERIOD))?|$PERIOD)""")
 private const val CLOCK =
     """(?:要在|在|于|到)?\s*(?:($DAY)[\s，,]*(?:我)?(?:要在|在|于|要|得)?\s*)?($PERIOD)?\s*""" +
@@ -145,13 +145,7 @@ private fun readTime(
         else -> ""
     }
     val hour = resolveHour(spokenNumber(hours), period.ifEmpty { implied })
-    val minute = when (val value = digital.ifEmpty { minutes }) {
-        "" -> 0
-        "半" -> 30
-        "一刻" -> 15
-        "三刻" -> 45
-        else -> spokenNumber(value.removeSuffix("分").trim())
-    }
+    val minute = spokenMinute(digital.ifEmpty { minutes })
     if (date == null || hour == null || minute == null || minute !in 0..59 ||
         (implied.isNotEmpty() && period.isNotEmpty() && period != implied)
     ) return SpokenTime(null, rest)
@@ -170,7 +164,15 @@ private fun readTime(
     return SpokenTime(wall.atZone(now.zone).takeIf { it.isAfter(now) }, rest)
 }
 
-private fun resolveDay(day: String, today: LocalDate): LocalDate? {
+internal fun spokenMinute(value: String) = when (value) {
+    "" -> 0
+    "半" -> 30
+    "一刻" -> 15
+    "三刻" -> 45
+    else -> spokenNumber(value.removeSuffix("分").trim())
+}
+
+internal fun resolveDay(day: String, today: LocalDate): LocalDate? {
     calendarFields.matchEntire(day)?.let { match ->
         val (year, month, date) = match.destructured
         return try {
@@ -196,7 +198,7 @@ private fun resolveDay(day: String, today: LocalDate): LocalDate? {
     return today.plusDays(days.toLong())
 }
 
-private fun resolveHour(hour: Int?, period: String): Int? {
+internal fun resolveHour(hour: Int?, period: String): Int? {
     if (hour == null || hour !in 0..23) return null
     return when (period) {
         "下午", "晚上", "傍晚", "晚" -> when (hour) {

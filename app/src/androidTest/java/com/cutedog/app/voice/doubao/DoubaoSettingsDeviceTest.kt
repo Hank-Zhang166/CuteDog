@@ -36,6 +36,25 @@ class DoubaoSettingsDeviceTest {
     }
 
     @Test
+    fun readingDailySummariesRequiresASeparateOptIn() {
+        val settings = DoubaoSettings(context, namespace)
+        settings.save("voice-fixture", "")
+        assertFalse(settings.readDailySummaries)
+        settings.microphoneUploadAccepted = true
+        assertFalse(settings.readDailySummaries)
+        settings.save("", "", readDaily = true)
+        assertTrue(DoubaoSettings(context, namespace).readDailySummaries)
+        settings.microphoneUploadAccepted = false
+        assertTrue(settings.readDailySummaries)
+        assertFalse(settings.microphoneUploadAccepted)
+        settings.save("updated-voice-fixture", "")
+        assertFalse(settings.readDailySummaries)
+        settings.save("", "", readDaily = true)
+        settings.clear()
+        assertFalse(settings.readDailySummaries)
+    }
+
+    @Test
     fun encryptsBothKeysAndRevokesMicrophoneConsentWhenVoiceKeyChanges() {
         val settings = DoubaoSettings(context, namespace)
         val voice = "voice-fixture-012345"

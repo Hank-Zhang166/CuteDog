@@ -29,6 +29,7 @@ class PetView(context: Context) : View(context) {
     private val growth = GrowthStore(context.applicationContext)
     private val hasRigAssets = context.assets.list("pet3d")?.contains("manifest.json") == true
     private var rigPlayer: FrameClipPlayer? = null
+    internal val edgeFace get() = rigPlayer?.edgeFace
     private var rigFrame: ClipPlaybackFrame? = null
     private var interactionAge = 0f
     private val authoredTravel = AuthoredTravelAccumulator()
@@ -75,6 +76,15 @@ class PetView(context: Context) : View(context) {
     private val canAuthoredTravel: Boolean get() = hostAllowsTravel && authoredTravelInProgress && rigPlayer?.canTravel == true
     val behavior = PetBehavior()
     internal var onDrag: ((Drag, Float, Float) -> Unit)? = null
+    val isBeingTouched: Boolean get() = press != null
+    var onPetTouch: (() -> Unit)? = null
+    var onLiftChanged: ((Float) -> Unit)? = null
+    var extraLiftPx = 0f
+        private set(value) {
+            if (field == value) return
+            field = value
+            onLiftChanged?.invoke(value)
+        }
     var onAuthoredFrameCommitted: ((Int, Long) -> Unit)? = null
     var onAuthoredStepAllowed: ((Float, Long) -> Boolean)? = null
     var onAuthoredEntryAllowed: ((Float) -> Boolean)? = null
@@ -177,6 +187,14 @@ class PetView(context: Context) : View(context) {
                 smoothDrawing = clip != null && frame.bitmap != null && !frame.loading && !frame.travelBlocked &&
                     frame.error == null && !settings.reducedMotion && !settings.lowPower && !power.isPowerSaveMode &&
                     (clip.variantOf ?: clip.id) !in CoatRig.idleClips && coat.canAnimate(clip)
+                // Move the window only with a decoded pose. A stalled decoder
+                // must not advance the arc or snap a suspended puppy to the floor.
+                if (isBeingTouched || settings.reducedMotion || frame.error != null) extraLiftPx = 0f
+                else if (clip != null && frame.bitmap != null && !frame.loading && !frame.travelBlocked) {
+                    val f = frame.frameIndex + if (smoothDrawing) player.progress else 0f
+                    extraLiftPx = StrideMotion.windowLift(clip.variantOf ?: clip.id, f) *
+                        (min(width, height) * spatialDepth / 512f)
+                }
                 if (smoothDrawing) needsInvalidate = true
                 val frameKey = frame.clipId to frame.frameIndex
                 if (frame.bitmap != null && frameKey != observedFrame) {
@@ -252,7 +270,14 @@ class PetView(context: Context) : View(context) {
         stoppingForSpace = false
         interactionAge = 0f
         if (hasRigAssets) {
-            brain.interact(when (intent) { "pet" -> "head"; "toy" -> "ball"; else -> intent }, source)?.let { if (rigPlayer?.request(it) == false) brain.requestRejected(it) }
+            val command = when (intent) {
+                "pet" -> "head"
+                "toy" -> "ball"
+                // The menu must work even with locked position or no run-up.
+                "jump" -> "hop"
+                else -> intent
+            }
+            brain.interact(command, source)?.let { if (rigPlayer?.request(it) == false) brain.requestRejected(it) }
         } else behavior.react(when (intent) {
             "nuzzle", "body", "touch_body" -> "cuddle"; "touch_head" -> "pet"; "touch_tail" -> "happy"; "touch_paw" -> "wave"; else -> intent
         })
@@ -294,6 +319,7 @@ class PetView(context: Context) : View(context) {
         pointerGaze.reset()
         coat.cancel()
         frameLifecycle.pause(); touchActive = false; authoredTravel.clear(); authoredTravelAllowed = false
+        extraLiftPx = 0f
         removeCallbacks(tick); authoredTick?.let(frameClock::removeFrameCallback); authoredTick = null; removeCallbacks(singleTap); lastTap = 0; secondTap = false
         pendingPart = null; pressedPart = null
         rigPlayer?.setActive(false); lastFrame = 0; lastAuthoredFrameNanos = 0; deferredBrainSeconds = 0f
@@ -362,9 +388,12 @@ class PetView(context: Context) : View(context) {
                 }
                 // The whole-dog reference's planted paws meet the floor at y=428.
                 val lift = if (drawnWithMesh) coat.shadowLift else 0f
-                authoredShadow.alpha = (255 * (1f - .56f * lift)).roundToInt()
+                val elevation = if (onLiftChanged != null) extraLiftPx else 0f
+                val visibility = ((side * (72f / 512f) - elevation) / (side * (19f / 512f)).coerceAtLeast(1f))
+                    .coerceIn(0f, 1f)
+                authoredShadow.alpha = (255 * (1f - .56f * lift) * visibility).roundToInt()
                 canvas.save()
-                canvas.translate(dest.left + side * (260f / 512f), dest.top + side * (428f / 512f))
+                canvas.translate(dest.left + side * (260f / 512f), dest.top + side * (428f / 512f) + elevation)
                 canvas.scale(side * ((202f - 20f * lift) / 512f), side * ((9f + 4f * lift) / 512f))
                 canvas.drawCircle(0f, 0f, 1f, authoredShadow)
                 canvas.restore()
@@ -447,6 +476,7 @@ class PetView(context: Context) : View(context) {
                 val contact = PetPress(event.rawX, event.rawY, event.eventTime, settings.dragHoldMs,
                     slop, settings.pettingEnabled, onDrag != null && !settings.locked)
                 press = contact
+                onPetTouch?.invoke()
                 if (contact.canDrag) {
                     onDrag?.invoke(Drag.PRESS, 0f, 0f)
                     requestUnbufferedDispatch(event)
@@ -501,12 +531,15 @@ class PetView(context: Context) : View(context) {
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> {
                 // Never let a second finger take over the original finger's anchor.
+                val touched = press != null
                 cancelContact()
+                if (touched) onPetTouch?.invoke()
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 val contact = press ?: return true
                 press = null
+                onPetTouch?.invoke()
                 removeCallbacks(holdFeedback)
                 contact.sample(event.rawX, event.rawY, event.eventTime)
                 pointerGaze.release()

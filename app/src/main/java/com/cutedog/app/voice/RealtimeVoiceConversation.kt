@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.cutedog.app.chat.ChatPolicy
 import com.cutedog.app.chat.ChatRepository
+import com.cutedog.app.life.LocalAnswer
 import com.cutedog.app.life.VoiceReview
 import com.cutedog.app.pet.PetSettings
 import com.cutedog.app.voice.doubao.DoubaoEvent
@@ -129,6 +130,7 @@ internal class RealtimeVoiceConversation(
 
     private suspend fun exchange(capture: Capture) = coroutineScope {
         val repository = ChatRepository(context)
+        val readDaily = settings.readDailySummaries
         val (voiceKey, searchKey, history) = withContext(Dispatchers.IO) {
             Triple(settings.voiceApiKey, settings.searchApiKey, recentTurns(repository))
         }
@@ -151,9 +153,10 @@ internal class RealtimeVoiceConversation(
         var userId: Long? = null
         var answer = ""
         var handled = false
+        var local: LocalAnswer? = null
         try {
             client.converse(voiceKey, searchKey, instructions, history, capture.input, consumeTranscript = {
-                handled = VoiceReview.route(context, it, onStatus)
+                handled = VoiceReview.route(context, it, onStatus, history = repository) { result -> local = result }
                 handled
             }) { event ->
                 when (event) {
@@ -175,7 +178,17 @@ internal class RealtimeVoiceConversation(
                     is DoubaoEvent.Audio -> audio.send(event.pcm)
                 }
             }
-            if (handled) return@coroutineScope
+            if (handled) {
+                val result = local ?: return@coroutineScope
+                answer = result.text
+                try {
+                    if (settings.microphoneUploadAccepted) {
+                        val line = result.narration(readDaily && settings.readDailySummaries)
+                        client.speakLocal(voiceKey, line) { audio.send(it) }
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { playbackFailed = true }
+            }
             userId?.let { id ->
                 if (answer.isNotBlank()) withContext(Dispatchers.IO) { repository.saveReply(id, answer) }
             }
@@ -201,7 +214,7 @@ internal fun showRealtimeMicrophoneConsent(context: Context, onDismiss: (Boolean
     var accepted = false
     return AlertDialog.Builder(context)
         .setTitle("使用豆包实时语音？")
-        .setMessage("按住时录音会实时发给豆包，以便松手后更快回答。启用搜索时豆包会按需查询。听写和回答保存在本机聊天记录，近期对话会随请求发给豆包。滑出按钮会停止本轮。")
+        .setMessage("按住说话时，录音和近期普通对话会发给豆包。开启搜索后可按需联网。语音抽签会把抽中菜名的短句发给豆包朗读。另行开启「朗读日常查询结果」后，也会发送待办、清单、纪念日或行程的简答。经期和物品位置查询结果始终留在手机上。听写和回答保存在「陪伴」。滑出按钮可取消本轮。")
         .setNegativeButton("暂不使用", null)
         .setPositiveButton("同意") { _, _ ->
             DoubaoSettings(context).microphoneUploadAccepted = true

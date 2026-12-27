@@ -126,11 +126,33 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
             catch (e: Exception) { error = "无法读取聊天记录，请重新打开本页。" }
         }
     }
-    fun send(retry: Boolean = false) {
+    fun send(retry: Boolean = false, checkLocal: Boolean = true) {
         if (busy || (!retry && input.isBlank())) return
+        val text = input.trim()
+        val command = if (!retry && checkLocal) parseVoiceAction(text) else null
+        if (command != null) {
+            stopPlayback()
+            voiceStatus = ""
+            busy = true
+            error = null
+            listState.requestScrollToItem(0)
+            requestJob = scope.launch {
+                val handled = try {
+                    VoiceReview.route(context, text, { voiceStatus = it }, voice = voiceTurn, command = command, history = repository) {
+                        // The observed pair will render once. Keep the status for storage failures only.
+                        if (it.saved) voiceStatus = ""
+                    }
+                } finally { busy = false; requestJob = null }
+                if (handled) {
+                    input = ""
+                    voiceTurn = false
+                    failedUserId = 0L
+                } else send(checkLocal = false)
+            }
+            return
+        }
         if (!configured) { showSettings = true; return }
         if (!consent.getBoolean("remote_chat", false)) { consentVisible = true; return }
-        val text = input.trim()
         val aloud = BuildConfig.LEGACY_SPEECH &&
             if (retry) messages.firstOrNull { it.id == failedUserId }?.voice == true else voiceTurn
         voiceTurn = false; stopPlayback(); voiceStatus = ""
@@ -256,18 +278,20 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
                 val user = item.role == "user"
                 val speakerName = if (user) "你" else name
                 val label = when {
-                    item.localCommand -> "$speakerName · 语音指令"
+                    item.localCommand && !user -> "$speakerName · 本机回答"
+                    item.localCommand && item.voice -> "$speakerName · 语音指令"
+                    item.localCommand -> "$speakerName · 文字指令"
                     !item.voice -> speakerName
                     user -> "$speakerName · 语音输入"
                     else -> "$speakerName · 语音回复"
                 }
                 ChatBubble(label, item.content, user, Modifier.testTag("chat_message_${item.id}"),
                     onDelete = { deleteId = item.id }, deleteTag = "chat_delete_${item.id}")
-                if (item.localCommand) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (item.localCommand && user) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = {
                         val whenSpoken = Instant.ofEpochMilli(item.createdAt).atZone(ZoneId.systemDefault())
                         val command = parseVoiceAction(item.content, whenSpoken)
-                        if (command == null || !VoiceReview.open(context, command)) {
+                        if (command == null || !VoiceReview.open(context, VoiceReview.fromHistory(command))) {
                             context.message("暂时打不开这条指令，请再说一遍。")
                         }
                     }) { Text("查看指令") }
@@ -276,7 +300,7 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
             if (historyLoaded && messages.isEmpty() && !busy && error == null) item(key = "welcome") {
                 LattePanel("和${name}打个招呼", "陪你聊聊") {
                     Text(if (voiceReady) "想说说今天的小事，还是要我帮忙记下来？" else if (configured)
-                        "今天有什么想跟小狗分享的？" else "设置语音或文字服务后就能聊天。", style = MaterialTheme.typography.bodyMedium)
+                        "今天有什么想跟小狗分享的？" else "可以直接打字问我「今天中午吃什么」。聊天或语音需要先连接服务。", style = MaterialTheme.typography.bodyMedium)
                     if (!configured && !voiceReady) CreamButton(onClick = { showSettings = true }) { Text("连接模型服务") }
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 14.dp).creamCard(22.dp)

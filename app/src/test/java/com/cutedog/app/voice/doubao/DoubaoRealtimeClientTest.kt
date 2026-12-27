@@ -1,5 +1,10 @@
 package com.cutedog.app.voice.doubao
 
+import com.cutedog.app.life.ChoiceBook
+import com.cutedog.app.life.ChoiceGroup
+import com.cutedog.app.life.ChoiceVoice
+import com.cutedog.app.life.drawMeal
+
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -107,7 +112,42 @@ class DoubaoRealtimeClientTest {
         assertEquals(listOf("response.cancel", "session.close"), fixture.commands.takeLast(2))
     }
 
-    private class SpeechFixture(private val delayed: Boolean = false) : WebSocket.Factory {
+    @Test fun selectedMealIsReadVerbatimWithoutSearchOrHistoryAfterDiscardingEarlyModelAudio() = runBlocking {
+        val fixture = SpeechFixture(transcript = "今天中午我吃什么嘛？")
+        val client = DoubaoRealtimeClient(fixture)
+        val frames = Channel<ByteArray>(1)
+        val events = mutableListOf<DoubaoEvent>()
+        val played = mutableListOf<ByteArray>()
+        var result = ""
+        var draws = 0
+        withTimeout(5_000) {
+            frames.send(ByteArray(640))
+            frames.close()
+            client.converse("fixture-speech", "fixture-search", "糯米", emptyList(), frames, consumeTranscript = {
+                val request = com.cutedog.app.life.parseVoiceAction(it) as ChoiceVoice
+                val active = ChoiceBook(listOf(ChoiceGroup("正餐", listOf("炒米粉"))))
+                result = request.drawMeal(active, "早餐").first.speech
+                draws++
+                true
+            }) { events.add(it) }
+            client.speakLocal("fixture-speech", result) { played.add(it) }
+        }
+        assertEquals(1, draws)
+        assertEquals("我帮你在候选菜单里抽了一签，今天吃炒米粉！", fixture.spoken)
+        assertEquals(result, fixture.spoken)
+        assertTrue(events.none { it is DoubaoEvent.Audio || it is DoubaoEvent.Reply })
+        assertArrayEquals(byteArrayOf(3, 4), played.single())
+        val dialog = fixture.sessions.last().getJSONObject("extension").getJSONObject("dialog")
+        assertFalse(dialog.has("dialog_context"))
+        assertFalse(dialog.getJSONObject("extra").getBoolean("enable_volc_websearch"))
+        assertEquals(listOf("response.cancel", "session.close", "session.create",
+            "speech_text_buffer.replacement.append", "speech_text_buffer.replacement.commit", "session.close"),
+            fixture.commands.takeLast(6))
+    }
+
+    private class SpeechFixture(private val delayed: Boolean = false, val transcript: String = "小狗好") : WebSocket.Factory {
+        val sessions = mutableListOf<JSONObject>()
+        var spoken = ""
         lateinit var sendFinal: () -> Unit
         val commands = mutableListOf<String>()
         val audioFrames = mutableListOf<ByteArray>()
@@ -127,14 +167,22 @@ class DoubaoRealtimeClientTest {
                     val type = event.getString("type")
                     commands.add(type)
                     when (type) {
-                        "session.create" -> receive("""{"type":"session.created","session":{"id":"fixture"}}""")
+                        "session.create" -> {
+                            sessions.add(event)
+                            receive("""{"type":"session.created","session":{"id":"fixture"}}""")
+                        }
+                        "speech_text_buffer.replacement.append" -> spoken += event.getString("text")
+                        "speech_text_buffer.replacement.commit" -> {
+                            receive("""{"type":"response.output_audio.delta","delta":"AwQ="}""")
+                            receive("""{"type":"response.output_audio.done"}""")
+                        }
                         "input_audio_buffer.append" -> {
                             audioFrames.add(Base64.getDecoder().decode(event.getString("audio")))
                             if (audioFrames.size == 1) {
                                 receive("""{"type":"conversation.item.input_audio_transcription.delta","delta":"小狗"}""")
                                 if (delayed) sendFinal = {
                                     receive("""{"type":"conversation.item.input_audio_transcription.completed","transcript":"明天九点提醒我开会"}""")
-                                } else receive("""{"type":"conversation.item.input_audio_transcription.completed","transcript":"小狗好"}""")
+                                } else receive("""{"type":"conversation.item.input_audio_transcription.completed","transcript":"$transcript"}""")
                                 receive("""{"type":"response.output_text.delta","delta":"我来"}""")
                                 receive("""{"type":"response.output_text.done","text":"我来啦！"}""")
                                 receive("""{"type":"response.output_audio.delta","delta":"AQI="}""")

@@ -78,6 +78,17 @@ class BitmapFrameLoader(
         require(this.frameDigests.values.all(ClipIntegrity.SHA256::matches)) { "角色帧摘要格式无效" }
     }
 
+    /** Decode on the player's startup worker. This small still is never loaned to the frame cache. */
+    internal fun still(path: String): Bitmap {
+        val bytes = ClipIntegrity.readLimited(source.open(path), ClipIntegrity.MAX_FRAME_BYTES)
+        require(ClipIntegrity.sha256(bytes) == frameDigests.getValue(path))
+        val bitmap = requireNotNull(android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size))
+        require(bitmap.width == width && bitmap.height == height)
+        if (path !in mirroredPaths) return bitmap
+        return Bitmap.createBitmap(bitmap, 0, 0, width, height,
+            android.graphics.Matrix().apply { setScale(-1f, 1f) }, true)
+    }
+
     private fun key(path: String) = aliases[path] ?: path
     private fun pinKeys(paths: Set<String>) =
         if (paths.none { it in aliases }) paths else paths.mapTo(mutableSetOf(), ::key)

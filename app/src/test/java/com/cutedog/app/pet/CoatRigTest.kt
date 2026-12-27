@@ -38,6 +38,24 @@ class CoatRigTest {
 
     private fun vertex(x: Int, y: Int) = y / spacing * row + x / spacing * 2
 
+    @Test fun jumpHeightUsesThePaintedTakeoffAndLandingAndDoesNotMoveTheFloor() {
+        val hop = art.clips.getValue("hop")
+        assertFalse(hop.travelEnabled)
+        assertTrue(hop.projectedTravel.all { it == 0.0 })
+        assertEquals(0f, StrideMotion.windowLift("hop", 7f), .001f)
+        assertEquals(0f, StrideMotion.windowLift("hop", 19f), .001f)
+        val apex = StrideMotion.windowLift("hop", 13f) + StrideMotion.height("hop", 13f) +
+            StrideMotion.sample("hop", 13f, hop.frames.size).air
+        assertTrue("apex = $apex", apex > 140f)
+        for (i in 0..24) {
+            val f = i / 2f
+            assertEquals(StrideMotion.windowLift("hop", 7f + f), StrideMotion.windowLift("hop", 19f - f), .001f)
+        }
+        assertEquals(StrideMotion.windowLift("jump_takeoff", 16f), StrideMotion.windowLift("land", 0f), .001f)
+        assertEquals(0f, StrideMotion.windowLift("wave", 32f), .001f)
+        assertEquals(0f, StrideMotion.windowLift("chase", 14f), .001f)
+    }
+
     // Positive, non-degenerate triangles on both sides of the texture diagonal.
     private fun checkMesh(points: FloatArray, label: String) {
         fun area(a: Int, b: Int, c: Int): Float =

@@ -17,7 +17,6 @@ import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inspector.WindowInspector
-import com.cutedog.app.pet.DesktopVisibility
 import com.cutedog.app.pet.OverlayService
 import com.cutedog.app.pet.PetSettings
 import com.cutedog.app.pet.behavior.GrowthStore
@@ -104,7 +103,7 @@ class ReviewedPetDeviceTest {
     @SdkSuppress(minSdkVersion = 35)
     @Test fun desktopVoiceKeepsLauncherVisibleWhileRecording() = checkInteraction(InteractionScene.DESKTOP_MICROPHONE)
     @SdkSuppress(minSdkVersion = 35)
-    @Test fun desktopLayerFollowsHomeAppsAndUsageAccess() = checkInteraction(InteractionScene.DISPLAY_LAYER)
+    @Test fun overlayFollowsAppsAndPeeksAtScreenEdge() = checkInteraction(InteractionScene.DISPLAY_LAYER)
 
     private fun checkInteraction(scene: InteractionScene) {
         val scheduler = ReminderScheduler(context)
@@ -128,19 +127,10 @@ class ReviewedPetDeviceTest {
             ?.substringBefore('}')
         val originalOp = Regex("SYSTEM_ALERT_WINDOW: (allow|deny|ignore|default|foreground)").find(shell("appops get $pkg SYSTEM_ALERT_WINDOW"))?.groupValues?.get(1) ?: "default"
         val checkLayer = scene == InteractionScene.DISPLAY_LAYER
-        val originalUsage = if (checkLayer) {
-            assertEquals("Usage access tests require a disposable device", "true",
-                InstrumentationRegistry.getArguments().getString("cuteDogDisposable"))
-            assertEquals("Usage access tests require an emulator", "1", shell("getprop ro.kernel.qemu").trim())
-            Regex("""(?m)^\s*GET_USAGE_STATS:\s*(allow|deny|ignore|default|foreground)\b""")
-                .find(shell("appops get $pkg GET_USAGE_STATS"))?.groupValues?.get(1) ?: "default"
-        } else null
         val repo = ReminderRepository(context)
         val prefs = context.getSharedPreferences("onboarding", 0)
         val original = if (prefs.contains("completed")) prefs.getBoolean("completed", false) else null
         val settings = PetSettings(context)
-        val petPrefs = context.getSharedPreferences("pet", Context.MODE_PRIVATE)
-        val originalAboveApps = settings.aboveApps.takeIf { petPrefs.contains("aboveApps") }
         val locked = settings.locked
         val originalX = settings.xFraction
         val originalY = settings.yFraction
@@ -427,75 +417,58 @@ class ReviewedPetDeviceTest {
             assertFalse("Menu $panel covers the dog $dogPanel", Rect.intersects(panel, dogPanel))
             return panel
         }
-        fun usageAccess(allowed: Boolean) {
-            val mode = if (allowed) "allow" else "ignore"
-            shell("appops set $pkg GET_USAGE_STATS $mode")
-            await("Usage access did not change to $mode", 5_000) {
-                DesktopVisibility.hasAccess(context) == allowed
-            }
-        }
         fun verifyDisplayLayer() {
-            check(Build.VERSION.SDK_INT >= 35)
-            val instrumentation = InstrumentationRegistry.getInstrumentation()
-            fun expectDog(visible: Boolean, phase: String) {
-                // A missing service or a transparent but touchable overlay must not pass as hidden.
-                await("Wrong dog visibility or stale menu during $phase", 12_000) {
-                    var matches = false
-                    instrumentation.runOnMainSync {
-                        val pet = WindowInspector.getGlobalWindowViews().asSequence()
-                            .flatMap(::descendants).filterIsInstance<PetView>().singleOrNull()
-                        matches = pet != null && pet.isAttachedToWindow &&
-                            pet.visibility == (if (visible) View.VISIBLE else View.GONE) && pet.isShown == visible
-                    }
-                    matches && (inputWindowFrame() != null) == visible &&
-                        namedMenuWindow() == null && namedMenuWindow(OUTSIDE_TOUCH_WINDOW) == null
-                }
+            val title = "CuteDog edge peek"
+            fun peekBox() = namedMenuWindow(title)?.let(::frameOf)
+            fun awaitFull() {
+                await("Dog must be above the foreground app", 8000) { dog() != null && inputWindowFrame() != null && peekBox() == null }
             }
-            fun home() {
-                shell("input keyevent KEYCODE_HOME")
-                await("Home did not resume", 10_000) { foregroundActivity()?.contains("launcher", true) == true }
-                expectDog(true, "Launcher")
+            fun jumpOut() {
+                val box = requireNotNull(peekBox())
+                tap(box.exactCenterX(), box.exactCenterY())
+                awaitFull()
+                assertNull("Waking the dog should not open the menu", namedMenuWindow())
             }
-            fun otherApp() {
-                // ACTION_DIAL opens an ordinary app without dialing a number. A shell launch also
-                // lets us switch tasks without dismissing the panel via its outside tap handler.
-                shell("am start -W -a android.intent.action.DIAL")
-                await("Dialer did not resume", 10_000) { foregroundActivity()?.contains("dialer", true) == true }
-                expectDog(false, "Dialer")
+            awaitFull()
+            shell("am start -W -a android.intent.action.DIAL")
+            await("Dialer did not resume", 10_000) { foregroundActivity()?.contains("dialer", true) == true }
+            awaitFull()
+            val original = bounds()
+            touchDog(false)
+            val start = SystemClock.uptimeMillis()
+            await("No head after inactivity", 13_000) { peekBox() != null && dog() == null }
+            assertTrue("Docked before ten seconds", SystemClock.uptimeMillis() - start >= 9600L)
+            assertTrue("Hidden body still intercepts touches", requireNotNull(peekBox()).width() < original.width())
+            capture("edge-peek")
+            jumpOut()
+            assertTrue(foregroundActivity()?.contains("dialer", true) == true)
+            shell("input keyevent KEYCODE_HOME")
+            await("Home did not resume", 10_000) { foregroundActivity()?.contains("launcher", true) == true }
+            awaitFull()
+            settings.locked = false
+            SystemClock.sleep(1600)
+            awaitDogInput()
+            val (x, y) = bodyPoint()
+            val down = SystemClock.uptimeMillis()
+            sendTouch(MotionEvent.ACTION_DOWN, down, x, y)
+            SystemClock.sleep(settings.dragHoldMs + 30L)
+            sendTouch(MotionEvent.ACTION_MOVE, down, 2f, y)
+            SystemClock.sleep(115)
+            assertNull("Brief contact should not tuck the dog", peekBox())
+            sendTouch(MotionEvent.ACTION_MOVE, down, 1f, y)
+            try {
+                await("Held outward drag should tuck the dog", 2300) { peekBox()?.left == 0 && dog() == null }
+            } finally {
+                sendTouch(MotionEvent.ACTION_UP, down, 1f, y)
             }
-            fun openPanel() {
-                val foreground = requireNotNull(foregroundActivity())
-                touchDog(true)
-                awaitMenuInput()
-                assertBoundedOverlay(foreground)
-            }
-            fun setAboveApps(value: Boolean) {
-                instrumentation.runOnMainSync {
-                    settings.aboveApps = value
-                    OverlayService.refreshLayer(context)
-                }
-                expectDog(value, "aboveApps=$value in Dialer")
-            }
-            expectDog(false, "CuteDog in foreground")
-            home()
-            openPanel()
-            otherApp()
-            home()
-            openPanel()
-            usageAccess(false)
-            expectDog(false, "usage access revoked on Launcher")
-            otherApp()
-            setAboveApps(true)
-            openPanel()
-            setAboveApps(false)
-            usageAccess(true)
-            expectDog(false, "access restored outside Launcher")
-            home()
+            jumpOut()
+            settings.locked = true
+            SystemClock.sleep(1500)
         }
         fun assertFirstMenuPage(panel: Rect) {
             val config = context.resources.configuration
             if (config.orientation != Configuration.ORIENTATION_PORTRAIT || config.fontScale > 1f) return
-            val expected = setOf("投球", "喂食", "摸摸", "抱抱", "打招呼", "摇尾巴", "蹦一下", "慢跑", "呼唤", "陪我休息",
+            val expected = setOf("投球", "喂食", "摸摸", "抱抱", "站起来", "摇尾巴", "跳高高", "慢跑", "呼唤", "陪我休息",
                 "聊聊天", "按住说话")
             // Inspect one accessibility snapshot before the first tap. menuBounds(text) clips
             // partially visible buttons and would accept a sliver of the last row.
@@ -574,12 +547,6 @@ class ReviewedPetDeviceTest {
         try {
             automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
             shell("appops set $pkg SYSTEM_ALERT_WINDOW allow")
-            // Older gesture tests initially touch the dog while MainActivity is still in front.
-            if (checkLayer) {
-                petPrefs.edit().remove("aboveApps").commit()
-                assertFalse("New installations should only show the dog on Home", settings.aboveApps)
-            } else settings.aboveApps = true
-            if (checkLayer) usageAccess(true)
             prefs.edit().putBoolean("completed", true).commit()
             settings.locked = true
             if (voice != null) {
@@ -698,6 +665,15 @@ class ReviewedPetDeviceTest {
                     choose("投球")
                     await("Ball selection did not dispatch", 5_000) { growth.snapshot().interactions == initial + 2 }
                     waitForClip("play_ball")
+                    choose("站起来")
+                    waitForClip("wave")
+                    val grounded = bounds().top
+                    choose("跳高高")
+                    waitForClip("hop")
+                    await("Jump did not lift the dog above its resting position", 4500) {
+                        snapshot()?.let { it.optDouble("canvasScreenTop") < grounded - 12 } == true
+                    }
+                    waitForClip("stand")
                     assertNotNull("The menu should stay visible after selection", label("投球"))
                     tapOutsideMenu()
                     await("Outside tap did not remove both menu windows", 5_000) {
@@ -875,9 +851,6 @@ class ReviewedPetDeviceTest {
         } finally {
             OverlayService.stop(context)
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            if (originalAboveApps == null) petPrefs.edit().remove("aboveApps").commit()
-            else settings.aboveApps = originalAboveApps
-            if (originalUsage != null) shell("appops set $pkg GET_USAGE_STATS $originalUsage")
             if (voice != null) {
                 OverlayVoiceController.clientForDeviceTest = null
                 voice.close()

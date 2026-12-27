@@ -1,0 +1,196 @@
+package com.cutedog.app.life
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.core.app.ActivityOptionsCompat
+import androidx.test.platform.app.InstrumentationRegistry
+import com.cutedog.app.ui.CuteDogTheme
+import com.cutedog.app.ui.LifeScreen
+import com.cutedog.app.ui.LifeSection
+import com.cutedog.app.ui.milkBackground
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.time.LocalDate
+import java.time.LocalTime
+import java.util.UUID
+
+class TripFlowTest {
+    @get:Rule val compose = createComposeRule()
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val app = instrumentation.targetContext
+
+    @Test fun reviewTimesImportLocalScreenshotsAndReopenItinerary() {
+        assertEquals("true", InstrumentationRegistry.getArguments().getString("cuteDogDisposable"))
+        val store = TripStore.get(app)
+        val camera = ItemStore.get(app)
+        val sources = List(2) { UUID.randomUUID().toString() }
+        val trip = "厦门 · 海风漫游"
+        val start = LocalDate.now().plusDays(1)
+        val voice = VoiceReview(TripDraft("厦门园林植物园", start, LocalTime.of(8, 0),
+            LocalTime.of(10, 30), "地铁 1 号线 · 步行 10 分钟", "从西门入园，先去雨林世界看晨雾。", trip))
+        val lunch = TripStop(trip = trip, date = start, place = "沙坡尾 · 沙茶面",
+            start = LocalTime.NOON, end = LocalTime.of(13, 0), transport = "打车", notes = "吃完沿海边散步")
+        assertFalse(store.list().any { it.trip == trip })
+        try {
+            val lunchId = store.save(lunch)
+            val nextId = store.save(lunch.copy(date = start.plusDays(1), place = "鼓浪屿", transport = "轮渡"))
+            store.save(lunch.copy(date = start.plusDays(2), place = "环岛路", transport = "骑行"))
+            val photos = sources.mapIndexed { i, name ->
+                camera.cameraUri(name).also { uri ->
+                    requireNotNull(app.contentResolver.openOutputStream(uri)).use { stream ->
+                        val image = routeSketch(i)
+                        try { check(image.compress(Bitmap.CompressFormat.JPEG, 96, stream)) }
+                        finally { image.recycle() }
+                    }
+                }
+            }
+            // Substitute only the external picker, retaining real URI delivery, image decoding and storage.
+            val owner = object : ActivityResultRegistryOwner {
+                override val activityResultRegistry = object : ActivityResultRegistry() {
+                    override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>,
+                        input: I, options: ActivityOptionsCompat?) {
+                        val request = contract.createIntent(app, input)
+                        assertTrue(request.getBooleanExtra(Intent.EXTRA_LOCAL_ONLY, false))
+                        assertTrue(request.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+                        val data = Intent().apply {
+                            clipData = ClipData.newUri(app.contentResolver, "路线", photos.first()).apply {
+                                addItem(ClipData.Item(photos.last()))
+                            }
+                        }
+                        dispatchResult(requestCode, Activity.RESULT_OK, data)
+                    }
+                }
+            }
+            compose.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    CuteDogTheme {
+                        Surface(Modifier.fillMaxSize().milkBackground().safeDrawingPadding(),
+                            color = androidx.compose.ui.graphics.Color.Transparent) {
+                            LifeScreen(LifeSection.TRIP, {}, voice) {}
+                        }
+                    }
+                }
+            }
+            awaitTag("trip_place")
+            assertEquals(3, store.list().count { it.trip == trip })
+            compose.onNodeWithTag("trip_date").performScrollTo().performClick()
+            compose.onNodeWithTag("wheel_day").assertExists()
+            compose.onNodeWithTag("wheel_cancel").performClick()
+            chooseTime("trip_start", "minute", 30)
+            chooseTime("trip_end", "hour", 11)
+            capture("editor")
+            compose.onNodeWithTag("trip_attach").performScrollTo().performClick()
+            awaitTag("trip_thumbnail", 2)
+            compose.onNodeWithTag("trip_save").performClick()
+            compose.waitUntil(10_000) { store.list().any { it.trip == trip && it.photos.size == 2 } }
+            val stop = store.list().single { it.trip == trip && it.photos.size == 2 }
+            assertEquals(LocalTime.of(8, 30), stop.start)
+            assertEquals(LocalTime.of(11, 30), stop.end)
+            assertEquals(2200, store.strips(stop.photos.first()).sumOf { it.second })
+            assertEquals(3, store.strips(stop.photos.first()).size)
+            sources.forEach(camera::discardCamera)
+            awaitTag("trip_stop_${stop.id}")
+            awaitTag("trip_thumbnail", 2)
+            capture("itinerary")
+            compose.onNodeWithContentDescription("截图 1").performClick()
+            awaitTag("trip_gallery")
+            awaitTag("trip_strip_0")
+            compose.onNodeWithText("下一张").performClick()
+            compose.onNodeWithText("2 / 2").assertExists()
+            compose.onNodeWithText("关闭").performClick()
+            compose.onNodeWithTag("trip_day_${start.plusDays(1)}").performClick()
+            awaitTag("trip_stop_$nextId")
+            compose.onNodeWithTag("trip_day_$start").performClick()
+            awaitTag("trip_stop_${stop.id}")
+            compose.onNodeWithTag("trip_stop_${stop.id}").performClick()
+            awaitTag("trip_save")
+            compose.onNodeWithContentDescription("移除截图 1").performScrollTo().performClick()
+            compose.onNodeWithTag("trip_save").performClick()
+            compose.waitUntil(10_000) { store.list().single { it.id == stop.id }.photos.size == 1 }
+            assertTrue(store.strips(stop.photos.first()).isEmpty())
+            assertFalse(store.strips(stop.photos.last()).isEmpty())
+            // A second stop cannot take ownership of this stop's photo even in a stale edit.
+            assertTrue(runCatching { store.save(lunch.copy(id = lunchId, photos = stop.photos.takeLast(1))) }.isFailure)
+            assertTrue(store.list().single { it.id == lunchId }.photos.isEmpty())
+            store.delete(stop.id)
+            assertTrue(store.strips(stop.photos.last()).isEmpty())
+        } finally {
+            sources.forEach(camera::discardCamera)
+            store.deleteTrip(trip)
+        }
+    }
+
+    private fun awaitTag(tag: String, count: Int = 1) {
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().size == count }
+    }
+
+    private fun chooseTime(field: String, unit: String, value: Int) {
+        compose.onNodeWithTag(field).performScrollTo().performClick()
+        compose.onNodeWithTag("wheel_$unit").performSemanticsAction(SemanticsActions.SetProgress) { it(value.toFloat()) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("wheel_confirm").performClick()
+    }
+
+    private fun capture(name: String) {
+        compose.waitForIdle()
+        instrumentation.waitForIdleSync()
+        val root = File(app.getExternalFilesDir(null), "travel-preview").apply { mkdirs() }
+        val bitmap = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+        try { File(root, "$name.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) } }
+        finally { bitmap.recycle() }
+    }
+
+    /** Generated map and ticket fixtures never use the device's photo library. */
+    private fun routeSketch(i: Int): Bitmap {
+        val bitmap = Bitmap.createBitmap(800, if (i == 0) 2200 else 600, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        canvas.drawColor(Color.rgb(245, 238, 216))
+        paint.color = Color.rgb(166, 203, 151)
+        for (n in 0..8) canvas.drawCircle(680f, n * 300f, 258f, paint)
+        paint.color = Color.WHITE
+        paint.strokeWidth = 40f
+        for (n in 0..8) canvas.drawLine(0f, 162f + n * 260, 800f, 42f + n * 260, paint)
+        if (i == 0) {
+            paint.color = Color.rgb(77, 134, 207)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 23f
+            canvas.drawPath(Path().apply {
+                moveTo(90f, 530f); lineTo(330f, 498f); lineTo(300f, 264f)
+                lineTo(580f, 220f); lineTo(680f, 105f)
+            }, paint)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.rgb(222, 93, 66)
+            canvas.drawCircle(680f, 105f, 36f, paint)
+        } else {
+            paint.color = Color.rgb(36, 110, 103)
+            canvas.drawRoundRect(70f, 70f, 730f, 530f, 45f, 45f, paint)
+            paint.color = Color.WHITE
+            paint.textSize = 78f
+            canvas.drawText("植物园 · 西门", 148f, 220f, paint)
+            paint.textSize = 119f
+            canvas.drawText("08 : 30", 191f, 410f, paint)
+        }
+        return bitmap
+    }
+}

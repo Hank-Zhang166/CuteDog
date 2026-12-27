@@ -2,6 +2,7 @@ package com.cutedog.app.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -27,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
     var searchKey by remember { mutableStateOf("") }
     var hasVoiceKey by remember { mutableStateOf(settings.hasVoiceKey) }
     var hasSearchKey by remember { mutableStateOf(settings.hasSearchKey) }
+    var readDaily by remember { mutableStateOf(settings.readDailySummaries) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
@@ -90,7 +94,18 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     enabled = !busy,
                 )
-                Text("密钥在这台设备上加密保存。", style = MaterialTheme.typography.labelMedium)
+                Text("密钥加密保存在本机。语音抽签默认只把抽中菜名的短句交给豆包朗读。", style = MaterialTheme.typography.labelMedium)
+                Column(Modifier.fillMaxWidth().creamCard(20.dp).padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("朗读日常查询结果", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        CreamSwitch(readDaily, { if (!busy) readDaily = it },
+                            Modifier.testTag("doubao_read_daily").semantics { contentDescription = "朗读日常查询结果" })
+                    }
+                    Text("开启并保存后，语音提问时会将本次简答发给豆包合成语音。可能包含首条待办、清单件数、纪念日，或首站和时间。",
+                        style = MaterialTheme.typography.bodyMedium)
+                    Text("经期、物品位置、截图和完整清单不会用于朗读。识别出的日常文字指令只在本机处理。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val canSave = !busy && (voiceKey.isNotBlank() || hasVoiceKey)
                 Button(
@@ -98,11 +113,12 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
                         if (!busy) {
                             val voice = voiceKey
                             val search = searchKey
+                            val daily = readDaily
                             busy = true
                             error = null
                             scope.launch {
                                 try {
-                                    withContext(Dispatchers.IO) { settings.save(voice, search) }
+                                    withContext(Dispatchers.IO) { settings.save(voice, search, daily) }
                                     voiceKey = ""
                                     searchKey = ""
                                     onDismiss()
@@ -129,6 +145,7 @@ internal fun DoubaoSettingsDialog(onDismiss: () -> Unit) {
                             settings.clear()
                             hasVoiceKey = false
                             hasSearchKey = false
+                            readDaily = false
                             voiceKey = ""
                             searchKey = ""
                             error = null

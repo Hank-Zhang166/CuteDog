@@ -4,6 +4,8 @@ The rig samples the repository’s 512 × 512 original standing illustration in 
 
 The walk takes 24 frames and moves 78 original-canvas pixels. The diagonal trot covers 88 pixels in 16 frames. The ball chase keeps its separately authored three short diagonal steps per foot across 30 frames and travels 150 pixels. These clips retain at least two feet on the ground at every sampled frame. Right-heading locomotion reflects the evaluated left-heading geometry.
 
+Each swing has a release, flexion, reach and contact phase. Front and hind lift targets are 30 and 21 px for walking, 35 and 26 px for trotting. At release the wrist folds as the elbow moves forward. The hind paw takes a shorter arc. At either end of the swing, the tangential speed matches the ground so no horizontal step is lost. The bend limit increases above the wrist while the transverse correction tapers to zero before the rigid pad. Start, stop and speed changes blend this treatment with the original standing pose. The chase uses its original rig.
+
 The full turn uses the registered side, three-quarter and front paintings in `../../poses/Turn01.png` through `Turn05.png`. During the front passage the tail and rear paws move behind the chest. Four separate foot trajectories and explicit front-paw overdraw handle crossings. The last painted right view passes into the same right neutral used by the walking clips.
 
 ## Rebuild

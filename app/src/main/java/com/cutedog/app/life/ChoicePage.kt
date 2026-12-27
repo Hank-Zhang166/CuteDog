@@ -1,6 +1,7 @@
 package com.cutedog.app.life
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
@@ -48,6 +49,17 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
                 else -> examples
             }
         }.getOrNull())
+    }
+    // An overlay voice turn can draw a dish while this page remains visible.
+    // Adopt its selection and draw history before the next edit or draw.
+    DisposableEffect(prefs, storageKey) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { source, key ->
+            if (food && key == storageKey) {
+                stored = runCatching { loadMenu(source.getString(key, null), requireNotNull(examples.selected)) }.getOrNull()
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
     }
     val original = stored
     if (original == null) {

@@ -22,46 +22,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.83468,
-      1.2321
+      0.88734,
+      1.14349
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99992,
-      1.00032
+      0.99994,
+      1.00013
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99989,
-      1.00001
+      0.99981,
+      1.0
      ],
      "materialJointChordMin": [
-      0.86711,
-      0.9906,
+      0.64535,
+      0.88807,
       1.0
      ],
      "materialJointChordMax": [
-      1.07507,
-      1.00317,
+      1.04634,
+      1.00815,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.9879,
-      0.9998
+      0.99219,
+      1.01062
      ],
      "distalTriangleAreaMinMax": [
-      0.87013,
-      1.1731
+      0.47416,
+      1.46428
      ],
      "distalTriangleAreaP02P98": [
-      0.9561,
-      1.03686
+      0.69032,
+      1.31977
      ],
      "shaftSingularMinMax": [
-      0.64489,
-      1.75399
+      0.42137,
+      1.63577
      ],
      "shaftCoreTriangleAreaRange": [
-      0.87013,
-      1.1731
+      0.47416,
+      1.46428
      ],
      "pawAreaRange": [
       1.0,
@@ -72,14 +72,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -31.05052,
-      24.43988
+      -37.45998,
+      25.14632
      ],
      "stifleOrElbowXRangePx": [
-      -15.64563,
-      19.8998
+      -16.86658,
+      24.90047
      ],
-     "maxHipOrScapulaGlidePx": 3.105
+     "maxHipOrScapulaGlidePx": 3.746
     },
     "ff": {
      "maxBoneLengthErrorPx": 0.0,
@@ -92,46 +92,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.86919,
-      1.18705
+      0.8874,
+      1.14338
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00033
+      0.9999,
+      1.00015
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99991,
-      1.00005
+      0.99983,
+      1.0
      ],
      "materialJointChordMin": [
-      0.92053,
-      0.9847,
+      0.72888,
+      0.8295,
       1.0
      ],
      "materialJointChordMax": [
-      1.0576,
-      1.02312,
+      1.03151,
+      1.01073,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.98768,
-      1.00139
+      0.99235,
+      1.00761
      ],
      "distalTriangleAreaMinMax": [
-      0.90825,
-      1.10083
+      0.56654,
+      1.36713
      ],
      "distalTriangleAreaP02P98": [
-      0.96613,
-      1.02474
+      0.81402,
+      1.19931
      ],
      "shaftSingularMinMax": [
-      0.78379,
-      1.29315
+      0.5138,
+      1.54425
      ],
      "shaftCoreTriangleAreaRange": [
-      0.90825,
-      1.10083
+      0.56654,
+      1.36713
      ],
      "pawAreaRange": [
       1.0,
@@ -142,14 +142,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -22.05052,
-      33.43988
+      -28.45998,
+      34.14632
      ],
      "stifleOrElbowXRangePx": [
-      -15.40048,
-      30.19215
+      -20.90447,
+      38.66226
      ],
-     "maxHipOrScapulaGlidePx": 3.344
+     "maxHipOrScapulaGlidePx": 4.211
     },
     "hn": {
      "maxBoneLengthErrorPx": 0.0,
@@ -162,46 +162,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.82811,
-      1.25791
+      0.88857,
+      1.14645
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00027
+      0.99994,
+      1.00015
      ],
      "distalFurCenterlineArcLengthRatio": [
       0.99993,
-      1.00001
+      1.0
      ],
      "materialJointChordMin": [
-      0.93373,
-      0.88233,
-      1.0
+      0.93952,
+      0.89888,
+      0.99997
      ],
      "materialJointChordMax": [
-      1.02713,
-      1.06279,
-      1.0
+      1.02938,
+      1.06571,
+      1.00003
      ],
      "materialPatchAreaFractionRange": [
-      0.98568,
-      1.00186
+      0.98412,
+      1.00343
      ],
      "distalTriangleAreaMinMax": [
-      0.8697,
-      1.10222
+      0.6771,
+      1.2145
      ],
      "distalTriangleAreaP02P98": [
-      0.95327,
-      1.02589
+      0.88931,
+      1.10486
      ],
      "shaftSingularMinMax": [
-      0.57406,
-      1.515
+      0.59527,
+      1.31788
      ],
      "shaftCoreTriangleAreaRange": [
-      0.8697,
-      1.10222
+      0.6771,
+      1.13922
      ],
      "pawAreaRange": [
       1.0,
@@ -212,14 +212,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -34.95613,
-      18.96
+      -35.64702,
+      18.4744
      ],
      "stifleOrElbowXRangePx": [
-      -26.13002,
-      15.36059
+      -23.12497,
+      10.81797
      ],
-     "maxHipOrScapulaGlidePx": 3.496
+     "maxHipOrScapulaGlidePx": 3.565
     },
     "hf": {
      "maxBoneLengthErrorPx": 0.0,
@@ -232,46 +232,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.87617,
-      1.1598
+      0.88681,
+      1.14465
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.9999,
-      1.00029
+      0.99991,
+      1.00022
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99987,
-      1.00009
+      0.99981,
+      1.00011
      ],
      "materialJointChordMin": [
-      0.88768,
-      0.99152,
-      0.99997
+      0.95332,
+      0.99071,
+      0.9999
      ],
      "materialJointChordMax": [
-      1.11486,
-      1.00163,
-      1.00001
+      1.0768,
+      1.00082,
+      1.0001
      ],
      "materialPatchAreaFractionRange": [
-      0.98733,
-      1.00544
+      0.99093,
+      1.00642
      ],
      "distalTriangleAreaMinMax": [
-      0.91714,
-      1.05989
+      0.80211,
+      1.1673
      ],
      "distalTriangleAreaP02P98": [
-      0.95884,
-      1.02615
+      0.92919,
+      1.06367
      ],
      "shaftSingularMinMax": [
-      0.7749,
-      1.23757
+      0.70857,
+      1.26228
      ],
      "shaftCoreTriangleAreaRange": [
-      0.91714,
-      1.05989
+      0.93037,
+      1.09731
      ],
      "pawAreaRange": [
       1.0,
@@ -282,14 +282,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -32.95613,
-      20.96
+      -33.64702,
+      20.4744
      ],
      "stifleOrElbowXRangePx": [
-      -21.8655,
-      15.07071
+      -19.05393,
+      11.85647
      ],
-     "maxHipOrScapulaGlidePx": 3.296
+     "maxHipOrScapulaGlidePx": 3.365
     }
    }
   },
@@ -312,46 +312,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.8346,
-      1.23219
+      0.88734,
+      1.1296
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99992,
-      1.00032
+      0.99994,
+      1.00013
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99989,
+      0.99981,
       1.0
      ],
      "materialJointChordMin": [
-      0.83895,
-      0.99104,
+      0.58832,
+      0.87894,
       1.0
      ],
      "materialJointChordMax": [
-      1.08411,
-      1.003,
+      1.02992,
+      1.00557,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.98732,
-      1.00019
+      0.9968,
+      1.01062
      ],
      "distalTriangleAreaMinMax": [
-      0.86217,
-      1.1761
+      0.47416,
+      1.46428
      ],
      "distalTriangleAreaP02P98": [
-      0.9578,
-      1.03533
+      0.69588,
+      1.31376
      ],
      "shaftSingularMinMax": [
-      0.63284,
-      1.69373
+      0.42137,
+      1.63577
      ],
      "shaftCoreTriangleAreaRange": [
-      0.86217,
-      1.1761
+      0.47416,
+      1.46428
      ],
      "pawAreaRange": [
       1.0,
@@ -362,14 +362,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -31.16176,
-      24.45019
+      -37.52529,
+      24.97796
      ],
      "stifleOrElbowXRangePx": [
-      -12.90543,
-      19.72983
+      -12.71261,
+      27.41056
      ],
-     "maxHipOrScapulaGlidePx": 3.116
+     "maxHipOrScapulaGlidePx": 3.753
     },
     "ff": {
      "maxBoneLengthErrorPx": 0.0,
@@ -382,46 +382,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.86919,
-      1.18705
+      0.8874,
+      1.14338
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00033
+      0.9999,
+      1.00015
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99993,
-      1.00004
+      0.99983,
+      1.0
      ],
      "materialJointChordMin": [
-      0.89297,
-      0.98183,
+      0.69496,
+      0.82948,
       1.0
      ],
      "materialJointChordMax": [
-      1.0669,
-      1.02312,
+      1.03417,
+      1.00972,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.98768,
-      1.00085
+      0.99335,
+      1.00761
      ],
      "distalTriangleAreaMinMax": [
-      0.89542,
-      1.12099
+      0.57916,
+      1.36775
      ],
      "distalTriangleAreaP02P98": [
-      0.967,
-      1.02428
+      0.79915,
+      1.215
      ],
      "shaftSingularMinMax": [
-      0.75622,
-      1.40412
+      0.52511,
+      1.54497
      ],
      "shaftCoreTriangleAreaRange": [
-      0.89542,
-      1.12099
+      0.57916,
+      1.36775
      ],
      "pawAreaRange": [
       1.0,
@@ -432,14 +432,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -22.16176,
-      33.45019
+      -28.52529,
+      33.97796
      ],
      "stifleOrElbowXRangePx": [
-      -10.35852,
-      29.73391
+      -10.21244,
+      37.88268
      ],
-     "maxHipOrScapulaGlidePx": 3.345
+     "maxHipOrScapulaGlidePx": 3.398
     },
     "hn": {
      "maxBoneLengthErrorPx": 0.0,
@@ -452,46 +452,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.82811,
-      1.25791
+      0.88583,
+      1.14669
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00027
+      0.99994,
+      1.00015
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99992,
-      1.0
+      0.9999,
+      1.00001
      ],
      "materialJointChordMin": [
-      0.92419,
-      0.88172,
-      1.0
+      0.89884,
+      0.89141,
+      0.99997
      ],
      "materialJointChordMax": [
-      1.02512,
-      1.05927,
-      1.0
+      1.01569,
+      1.04338,
+      1.00003
      ],
      "materialPatchAreaFractionRange": [
-      0.98568,
-      1.00189
+      0.98199,
+      1.00338
      ],
      "distalTriangleAreaMinMax": [
-      0.8795,
-      1.07552
+      0.66356,
+      1.2145
      ],
      "distalTriangleAreaP02P98": [
-      0.95192,
-      1.02655
+      0.86819,
+      1.09859
      ],
      "shaftSingularMinMax": [
-      0.672,
-      1.35253
+      0.58084,
+      1.31786
      ],
      "shaftCoreTriangleAreaRange": [
-      0.8795,
-      1.06841
+      0.66356,
+      1.15792
      ],
      "pawAreaRange": [
       1.0,
@@ -502,14 +502,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -35.36932,
-      19.09572
+      -36.05526,
+      19.06762
      ],
      "stifleOrElbowXRangePx": [
-      -25.84304,
-      15.03418
+      -23.41257,
+      9.98415
      ],
-     "maxHipOrScapulaGlidePx": 3.537
+     "maxHipOrScapulaGlidePx": 3.606
     },
     "hf": {
      "maxBoneLengthErrorPx": 0.0,
@@ -522,46 +522,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.87617,
-      1.1598
+      0.88681,
+      1.14465
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.9999,
-      1.00029
+      0.99991,
+      1.00022
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99985,
-      1.0001
+      0.99977,
+      1.00007
      ],
      "materialJointChordMin": [
-      0.8715,
-      0.99112,
-      0.99997
+      0.90217,
+      0.99072,
+      0.9999
      ],
      "materialJointChordMax": [
-      1.10776,
-      1.00151,
-      1.00001
+      1.07471,
+      1.00102,
+      1.0001
      ],
      "materialPatchAreaFractionRange": [
-      0.98733,
-      1.00539
+      0.98839,
+      1.00637
      ],
      "distalTriangleAreaMinMax": [
-      0.91765,
-      1.06957
+      0.79521,
+      1.16379
      ],
      "distalTriangleAreaP02P98": [
-      0.95772,
-      1.02696
+      0.89313,
+      1.06106
      ],
      "shaftSingularMinMax": [
-      0.75211,
-      1.22546
+      0.69907,
+      1.27433
      ],
      "shaftCoreTriangleAreaRange": [
-      0.91765,
-      1.06957
+      0.82251,
+      1.12895
      ],
      "pawAreaRange": [
       1.0,
@@ -572,14 +572,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -33.36932,
-      21.09572
+      -34.05526,
+      21.06762
      ],
      "stifleOrElbowXRangePx": [
-      -21.9342,
-      14.59814
+      -20.99485,
+      10.05607
      ],
-     "maxHipOrScapulaGlidePx": 3.337
+     "maxHipOrScapulaGlidePx": 3.406
     }
    }
   },
@@ -892,46 +892,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.83782,
-      1.23183
+      0.85134,
+      1.18474
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99996,
-      1.00032
+      0.99994,
+      1.0003
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.9999,
+      0.99981,
       1.0
      ],
      "materialJointChordMin": [
-      0.99972,
-      0.9906,
+      0.65407,
+      0.88807,
       1.0
      ],
      "materialJointChordMax": [
-      1.05947,
-      1.0,
+      1.03768,
+      1.0004,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.98904,
-      1.0
+      0.99442,
+      1.01062
      ],
      "distalTriangleAreaMinMax": [
-      0.88036,
-      1.06637
+      0.47416,
+      1.46428
      ],
      "distalTriangleAreaP02P98": [
-      0.96064,
-      1.01447
+      0.82598,
+      1.16283
      ],
      "shaftSingularMinMax": [
-      0.69372,
-      1.29883
+      0.42137,
+      1.63577
      ],
      "shaftCoreTriangleAreaRange": [
-      0.88036,
-      1.06637
+      0.47416,
+      1.46428
      ],
      "pawAreaRange": [
       1.0,
@@ -943,13 +943,13 @@
      ],
      "foreAftToeRangePx": [
       0.0,
-      23.20186
+      24.12085
      ],
      "stifleOrElbowXRangePx": [
-      0.0,
-      19.8998
+      -3.25469,
+      24.43517
      ],
-     "maxHipOrScapulaGlidePx": 2.32
+     "maxHipOrScapulaGlidePx": 2.412
     },
     "ff": {
      "maxBoneLengthErrorPx": 0.0,
@@ -962,46 +962,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.87751,
-      1.16871
+      0.82319,
+      1.27321
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00026
+      0.99992,
+      1.00031
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99998,
-      1.00001
+      0.99997,
+      1.00005
      ],
      "materialJointChordMin": [
-      0.96135,
-      0.9882,
+      0.91083,
+      0.97505,
       1.0
      ],
      "materialJointChordMax": [
-      1.00123,
-      1.00686,
+      1.01263,
+      1.0045,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.99573,
-      1.00123
+      0.99567,
+      1.00282
      ],
      "distalTriangleAreaMinMax": [
-      0.92027,
-      1.0886
+      0.77732,
+      1.28469
      ],
      "distalTriangleAreaP02P98": [
-      0.97632,
-      1.02649
+      0.95509,
+      1.05363
      ],
      "shaftSingularMinMax": [
-      0.82906,
-      1.28786
+      0.7356,
+      1.41469
      ],
      "shaftCoreTriangleAreaRange": [
-      0.92027,
-      1.0886
+      0.77732,
+      1.28469
      ],
      "pawAreaRange": [
       1.0,
@@ -1012,14 +1012,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -17.23112,
-      1.71
+      -20.09259,
+      2.00761
      ],
      "stifleOrElbowXRangePx": [
-      -12.44435,
-      6.20391
+      -18.22639,
+      10.3096
      ],
-     "maxHipOrScapulaGlidePx": 1.723
+     "maxHipOrScapulaGlidePx": 2.338
     },
     "hn": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1032,46 +1032,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.8363,
-      1.25791
+      0.87383,
+      1.14356
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00027
+      0.99994,
+      1.00018
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99993,
+      0.99992,
       1.0
      ],
      "materialJointChordMin": [
-      0.95307,
-      0.88438,
-      1.0
+      0.94584,
+      0.89888,
+      0.99997
      ],
      "materialJointChordMax": [
-      1.02713,
-      1.02286,
-      1.0
+      1.01722,
+      1.02097,
+      1.00003
      ],
      "materialPatchAreaFractionRange": [
-      0.98616,
-      1.00151
+      0.98534,
+      1.00343
      ],
      "distalTriangleAreaMinMax": [
-      0.88809,
-      1.07552
+      0.71826,
+      1.2145
      ],
      "distalTriangleAreaP02P98": [
-      0.95805,
-      1.01484
+      0.92268,
+      1.0549
      ],
      "shaftSingularMinMax": [
-      0.62648,
-      1.41758
+      0.61994,
+      1.31788
      ],
      "shaftCoreTriangleAreaRange": [
-      0.88809,
-      1.06516
+      0.71826,
+      1.10603
      ],
      "pawAreaRange": [
       1.0,
@@ -1082,14 +1082,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -34.82416,
-      8.05138
+      -35.50816,
+      7.71855
      ],
      "stifleOrElbowXRangePx": [
-      -25.72077,
-      5.8742
+      -23.12497,
+      2.41016
      ],
-     "maxHipOrScapulaGlidePx": 3.482
+     "maxHipOrScapulaGlidePx": 3.551
     },
     "hf": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1102,46 +1102,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.88375,
-      1.15388
+      0.88148,
+      1.17777
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99991,
-      1.00025
+      0.99996,
+      1.0003
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99987,
-      1.0001
+      0.9999,
+      1.00009
      ],
      "materialJointChordMin": [
-      0.98053,
-      0.99519,
-      0.99997
+      0.98323,
+      0.99571,
+      0.99991
      ],
      "materialJointChordMax": [
-      1.0465,
-      1.00038,
-      1.00001
+      1.03994,
+      1.00058,
+      1.0001
      ],
      "materialPatchAreaFractionRange": [
-      0.99509,
-      1.00508
+      0.99654,
+      1.00468
      ],
      "distalTriangleAreaMinMax": [
-      0.92726,
-      1.05702
+      0.82265,
+      1.15128
      ],
      "distalTriangleAreaP02P98": [
-      0.97696,
-      1.02896
+      0.97858,
+      1.04111
      ],
      "shaftSingularMinMax": [
-      0.80377,
-      1.22729
+      0.79515,
+      1.24134
      ],
      "shaftCoreTriangleAreaRange": [
-      0.96336,
-      1.05702
+      0.95986,
+      1.05841
      ],
      "pawAreaRange": [
       1.0,
@@ -1152,14 +1152,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -18.93275,
+      -18.36617,
       8.04
      ],
      "stifleOrElbowXRangePx": [
-      -11.753,
+      -11.7464,
       4.29917
      ],
-     "maxHipOrScapulaGlidePx": 1.893
+     "maxHipOrScapulaGlidePx": 1.837
     }
    }
   },
@@ -1182,46 +1182,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.83511,
-      1.22758
+      0.8725,
+      1.14553
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99992,
-      1.00032
+      0.99994,
+      1.00014
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99995,
+      0.99981,
       1.0
      ],
      "materialJointChordMin": [
-      0.88548,
-      0.9906,
+      0.6502,
+      0.88807,
       1.0
      ],
      "materialJointChordMax": [
-      1.00045,
-      1.00334,
+      1.00093,
+      1.0054,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.9917,
-      1.00002
+      0.9999,
+      1.01062
      ],
      "distalTriangleAreaMinMax": [
-      0.86865,
-      1.17083
+      0.47416,
+      1.46428
      ],
      "distalTriangleAreaP02P98": [
-      0.96002,
-      1.03501
+      0.83007,
+      1.21018
      ],
      "shaftSingularMinMax": [
-      0.64104,
-      1.74346
+      0.42137,
+      1.63577
      ],
      "shaftCoreTriangleAreaRange": [
-      0.86865,
-      1.17083
+      0.47416,
+      1.46428
      ],
      "pawAreaRange": [
       1.0,
@@ -1232,14 +1232,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -21.73013,
-      15.71401
+      -27.24203,
+      15.79368
      ],
      "stifleOrElbowXRangePx": [
-      -8.26277,
-      19.8998
+      -9.13408,
+      22.71674
      ],
-     "maxHipOrScapulaGlidePx": 2.173
+     "maxHipOrScapulaGlidePx": 2.724
     },
     "ff": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1252,46 +1252,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.87315,
-      1.15493
+      0.83816,
+      1.24029
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99995,
-      1.00025
+      0.99992,
+      1.00032
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99991,
+      0.99992,
       1.0
      ],
      "materialJointChordMin": [
-      0.98726,
-      1.0,
+      0.95113,
+      0.99643,
       1.0
      ],
      "materialJointChordMax": [
-      1.05149,
-      1.01617,
+      1.02938,
+      1.00967,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.9919,
-      1.0
+      0.99279,
+      1.00107
      ],
      "distalTriangleAreaMinMax": [
-      0.90727,
-      1.06701
+      0.62237,
+      1.20833
      ],
      "distalTriangleAreaP02P98": [
-      0.967,
-      1.01789
+      0.91225,
+      1.0486
      ],
      "shaftSingularMinMax": [
-      0.79317,
-      1.18368
+      0.55347,
+      1.30305
      ],
      "shaftCoreTriangleAreaRange": [
-      0.90727,
-      1.06701
+      0.62237,
+      1.20833
      ],
      "pawAreaRange": [
       1.0,
@@ -1303,13 +1303,13 @@
      ],
      "foreAftToeRangePx": [
       -0.02155,
-      27.8895
+      28.00206
      ],
      "stifleOrElbowXRangePx": [
-      0.0,
-      15.90256
+      -1.9448,
+      22.80788
      ],
-     "maxHipOrScapulaGlidePx": 2.789
+     "maxHipOrScapulaGlidePx": 2.8
     },
     "hn": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1322,46 +1322,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.83779,
-      1.25791
+      0.89563,
+      1.14088
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00025
+      0.99994,
+      1.00006
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99995,
+      0.99996,
       1.0
      ],
      "materialJointChordMin": [
-      0.99788,
-      0.89858,
-      1.0
+      0.99573,
+      0.89888,
+      0.99997
      ],
      "materialJointChordMax": [
-      1.02713,
+      1.01797,
       1.0,
-      1.0
+      1.00001
      ],
      "materialPatchAreaFractionRange": [
-      1.0,
-      1.00188
+      0.99984,
+      1.00343
      ],
      "distalTriangleAreaMinMax": [
-      0.93703,
-      1.07552
+      0.80345,
+      1.2145
      ],
      "distalTriangleAreaP02P98": [
-      0.98863,
-      1.02297
+      0.94734,
+      1.07696
      ],
      "shaftSingularMinMax": [
-      0.76777,
-      1.39214
+      0.70273,
+      1.31788
      ],
      "shaftCoreTriangleAreaRange": [
-      0.93703,
-      1.06884
+      0.9509,
+      1.06631
      ],
      "pawAreaRange": [
       1.0,
@@ -1392,46 +1392,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.8787,
-      1.15371
+      0.86094,
+      1.15434
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99997,
-      1.00029
+      0.99994,
+      1.00014
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99987,
-      1.00001
+      0.99984,
+      1.0
      ],
      "materialJointChordMin": [
-      0.9265,
-      0.99871,
+      0.95651,
+      0.99548,
       0.99998
      ],
      "materialJointChordMax": [
-      1.00022,
-      1.00159,
-      1.00001
+      1.00021,
+      1.00092,
+      1.0001
      ],
      "materialPatchAreaFractionRange": [
-      0.98735,
-      1.00077
+      0.99171,
+      1.00046
      ],
      "distalTriangleAreaMinMax": [
-      0.89911,
-      1.04352
+      0.82265,
+      1.10163
      ],
      "distalTriangleAreaP02P98": [
-      0.95764,
-      1.01038
+      0.93055,
+      1.02047
      ],
      "shaftSingularMinMax": [
-      0.75396,
-      1.19253
+      0.73453,
+      1.2109
      ],
      "shaftCoreTriangleAreaRange": [
-      0.89911,
-      1.04352
+      0.95804,
+      1.03229
      ],
      "pawAreaRange": [
       1.0,
@@ -1442,14 +1442,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -5.71322,
-      19.92796
+      -5.51846,
+      19.89528
      ],
      "stifleOrElbowXRangePx": [
-      -5.47739,
-      14.66907
+      -7.48215,
+      11.88879
      ],
-     "maxHipOrScapulaGlidePx": 1.993
+     "maxHipOrScapulaGlidePx": 1.99
     }
    }
   },
@@ -1472,46 +1472,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.83469,
-      1.22769
+      0.88734,
+      1.1296
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99992,
-      1.00032
+      0.99994,
+      1.00013
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99995,
-      1.00001
+      0.99981,
+      1.0
      ],
      "materialJointChordMin": [
-      0.87664,
-      0.9906,
+      0.65052,
+      0.88807,
       1.0
      ],
      "materialJointChordMax": [
-      1.02977,
-      1.003,
+      1.02667,
+      1.00297,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.9917,
-      1.00019
+      0.99705,
+      1.01062
      ],
      "distalTriangleAreaMinMax": [
-      0.85773,
-      1.17503
+      0.47416,
+      1.46428
      ],
      "distalTriangleAreaP02P98": [
-      0.95904,
-      1.03686
+      0.69032,
+      1.32572
      ],
      "shaftSingularMinMax": [
-      0.67766,
-      1.67792
+      0.42137,
+      1.63577
      ],
      "shaftCoreTriangleAreaRange": [
-      0.85773,
-      1.17503
+      0.47416,
+      1.46428
      ],
      "pawAreaRange": [
       1.0,
@@ -1522,14 +1522,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -30.79157,
-      15.71401
+      -33.31024,
+      15.79368
      ],
      "stifleOrElbowXRangePx": [
-      -12.48384,
-      19.8998
+      -12.19411,
+      22.71674
      ],
-     "maxHipOrScapulaGlidePx": 3.079
+     "maxHipOrScapulaGlidePx": 3.331
     },
     "ff": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1542,46 +1542,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.86919,
-      1.18705
+      0.8874,
+      1.14338
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00033
+      0.9999,
+      1.00015
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99991,
-      1.00005
+      0.99983,
+      1.0
      ],
      "materialJointChordMin": [
-      0.89663,
-      0.98237,
+      0.75301,
+      0.82982,
       1.0
      ],
      "materialJointChordMax": [
-      1.0599,
-      1.02403,
+      1.03365,
+      1.01014,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.98874,
-      0.99995
+      0.99305,
+      1.00758
      ],
      "distalTriangleAreaMinMax": [
-      0.89211,
-      1.11383
+      0.57204,
+      1.3579
      ],
      "distalTriangleAreaP02P98": [
-      0.96435,
-      1.023
+      0.7852,
+      1.20791
      ],
      "shaftSingularMinMax": [
-      0.76805,
-      1.37945
+      0.51872,
+      1.53368
      ],
      "shaftCoreTriangleAreaRange": [
-      0.89211,
-      1.11383
+      0.57204,
+      1.3579
      ],
      "pawAreaRange": [
       1.0,
@@ -1592,14 +1592,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -21.71526,
-      34.64615
+      -28.02159,
+      35.13073
      ],
      "stifleOrElbowXRangePx": [
-      -10.35852,
-      27.27046
+      -10.21244,
+      33.13169
      ],
-     "maxHipOrScapulaGlidePx": 3.465
+     "maxHipOrScapulaGlidePx": 3.513
     },
     "hn": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1612,46 +1612,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.82811,
-      1.25791
+      0.88583,
+      1.14669
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00027
+      0.99994,
+      1.00015
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99992,
+      0.9999,
       1.0
      ],
      "materialJointChordMin": [
-      0.9283,
-      0.88063,
-      1.0
+      0.90583,
+      0.88923,
+      0.99997
      ],
      "materialJointChordMax": [
-      1.02713,
-      1.04867,
-      1.0
+      1.02151,
+      1.03511,
+      1.00003
      ],
      "materialPatchAreaFractionRange": [
-      0.98568,
-      1.00185
+      0.982,
+      1.00343
      ],
      "distalTriangleAreaMinMax": [
-      0.87821,
-      1.07552
+      0.6663,
+      1.2145
      ],
      "distalTriangleAreaP02P98": [
-      0.95437,
-      1.02591
+      0.87085,
+      1.10512
      ],
      "shaftSingularMinMax": [
-      0.65899,
-      1.34373
+      0.58324,
+      1.4065
      ],
      "shaftCoreTriangleAreaRange": [
-      0.87821,
-      1.06004
+      0.6663,
+      1.15621
      ],
      "pawAreaRange": [
       1.0,
@@ -1662,14 +1662,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -35.53756,
-      16.02628
+      -36.22319,
+      16.00665
      ],
      "stifleOrElbowXRangePx": [
-      -25.92838,
-      12.38695
+      -23.41257,
+      6.9908
      ],
-     "maxHipOrScapulaGlidePx": 3.554
+     "maxHipOrScapulaGlidePx": 3.622
     },
     "hf": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1682,46 +1682,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.87617,
-      1.1598
+      0.88681,
+      1.14465
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.9999,
-      1.00029
+      0.99991,
+      1.00022
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99984,
-      1.0001
+      0.9998,
+      1.00009
      ],
      "materialJointChordMin": [
-      0.88951,
-      0.99161,
-      0.99997
+      0.93824,
+      0.99205,
+      0.9999
      ],
      "materialJointChordMax": [
-      1.10737,
-      1.0015,
-      1.00001
+      1.06102,
+      1.00102,
+      1.0001
      ],
      "materialPatchAreaFractionRange": [
-      0.98733,
-      1.00543
+      0.99125,
+      1.00596
      ],
      "distalTriangleAreaMinMax": [
-      0.92112,
-      1.05205
+      0.80283,
+      1.16574
      ],
      "distalTriangleAreaP02P98": [
-      0.95786,
-      1.0258
+      0.91337,
+      1.04378
      ],
      "shaftSingularMinMax": [
-      0.78933,
-      1.21211
+      0.70921,
+      1.25579
      ],
      "shaftCoreTriangleAreaRange": [
-      0.92891,
-      1.05205
+      0.92676,
+      1.08805
      ],
      "pawAreaRange": [
       1.0,
@@ -1732,14 +1732,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -32.45267,
-      20.39243
+      -33.09928,
+      20.2362
      ],
      "stifleOrElbowXRangePx": [
-      -21.57339,
-      14.49376
+      -18.97665,
+      10.80776
      ],
-     "maxHipOrScapulaGlidePx": 3.245
+     "maxHipOrScapulaGlidePx": 3.31
     }
    }
   },
@@ -1747,7 +1747,7 @@
    "frames": 19,
    "supportCountRange": [
     1,
-    4
+    3
    ],
    "flightFrames": 0,
    "legs": {
@@ -1762,46 +1762,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.83518,
-      1.2321
+      0.88734,
+      1.1296
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99992,
-      1.00032
+      0.99994,
+      1.00013
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99989,
+      0.99981,
       1.0
      ],
      "materialJointChordMin": [
-      0.88326,
-      0.9906,
+      0.64792,
+      0.88807,
       1.0
      ],
      "materialJointChordMax": [
-      1.07744,
-      1.00291,
+      1.0308,
+      1.00135,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.98797,
-      1.00005
+      0.9971,
+      1.01062
      ],
      "distalTriangleAreaMinMax": [
-      0.88748,
-      1.13475
+      0.47416,
+      1.46428
      ],
      "distalTriangleAreaP02P98": [
-      0.95402,
-      1.03415
+      0.69342,
+      1.32572
      ],
      "shaftSingularMinMax": [
-      0.67844,
-      1.63703
+      0.42137,
+      1.63577
      ],
      "shaftCoreTriangleAreaRange": [
-      0.88748,
-      1.13475
+      0.47416,
+      1.46428
      ],
      "pawAreaRange": [
       1.0,
@@ -1812,14 +1812,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -18.90499,
-      23.49777
+      -22.97101,
+      24.19081
      ],
      "stifleOrElbowXRangePx": [
-      -4.01358,
-      19.8998
+      -4.54764,
+      26.28745
      ],
-     "maxHipOrScapulaGlidePx": 2.35
+     "maxHipOrScapulaGlidePx": 2.419
     },
     "ff": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1832,46 +1832,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.86919,
-      1.18705
+      0.89352,
+      1.14338
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00033
+      0.99994,
+      1.0001
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99999,
+      0.99992,
       1.0
      ],
      "materialJointChordMin": [
-      0.96027,
-      0.98637,
+      0.90833,
+      0.93152,
       1.0
      ],
      "materialJointChordMax": [
-      1.00652,
-      1.01748,
+      1.00879,
+      1.00757,
       1.0
      ],
      "materialPatchAreaFractionRange": [
-      0.99254,
-      1.00073
+      0.9953,
+      1.00458
      ],
      "distalTriangleAreaMinMax": [
-      0.92747,
-      1.07207
+      0.62487,
+      1.34902
      ],
      "distalTriangleAreaP02P98": [
-      0.96884,
-      1.02649
+      0.84179,
+      1.19115
      ],
      "shaftSingularMinMax": [
-      0.81214,
-      1.24099
+      0.55206,
+      1.47167
      ],
      "shaftCoreTriangleAreaRange": [
-      0.92747,
-      1.07207
+      0.62487,
+      1.34902
      ],
      "pawAreaRange": [
       1.0,
@@ -1882,14 +1882,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -20.22972,
-      20.50928
+      -20.8029,
+      20.68653
      ],
      "stifleOrElbowXRangePx": [
-      -10.35852,
-      20.87548
+      -10.21244,
+      26.87619
      ],
-     "maxHipOrScapulaGlidePx": 2.051
+     "maxHipOrScapulaGlidePx": 2.08
     },
     "hn": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1902,46 +1902,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.82811,
-      1.25791
+      0.88857,
+      1.14088
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.99993,
-      1.00027
+      0.99994,
+      1.00015
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99995,
-      1.0
+      0.99992,
+      1.00001
      ],
      "materialJointChordMin": [
-      0.93847,
-      0.88319,
-      1.0
+      0.93524,
+      0.89716,
+      0.99997
      ],
      "materialJointChordMax": [
-      1.02713,
-      1.06686,
-      1.0
+      1.01722,
+      1.05362,
+      1.00003
      ],
      "materialPatchAreaFractionRange": [
-      0.98568,
-      1.00189
+      0.98485,
+      1.00343
      ],
      "distalTriangleAreaMinMax": [
-      0.91361,
-      1.07552
+      0.68375,
+      1.2145
      ],
      "distalTriangleAreaP02P98": [
-      0.95234,
-      1.02477
+      0.88432,
+      1.08735
      ],
      "shaftSingularMinMax": [
-      0.7388,
-      1.33322
+      0.6011,
+      1.31788
      ],
      "shaftCoreTriangleAreaRange": [
-      0.93631,
-      1.05561
+      0.68375,
+      1.13538
      ],
      "pawAreaRange": [
       1.0,
@@ -1952,14 +1952,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -34.88398,
-      20.36327
+      -35.58898,
+      20.07425
      ],
      "stifleOrElbowXRangePx": [
-      -25.86786,
-      16.68826
+      -23.41257,
+      10.06129
      ],
-     "maxHipOrScapulaGlidePx": 3.488
+     "maxHipOrScapulaGlidePx": 3.559
     },
     "hf": {
      "maxBoneLengthErrorPx": 0.0,
@@ -1972,46 +1972,46 @@
       1.0
      ],
      "distalIndividualUVEdgeScale": [
-      0.87617,
-      1.1598
+      0.88681,
+      1.14465
      ],
      "distalFullSilhouetteWidthRatio": [
-      0.9999,
-      1.00029
+      0.99991,
+      1.00022
      ],
      "distalFurCenterlineArcLengthRatio": [
-      0.99987,
-      1.00009
+      0.99977,
+      1.0001
      ],
      "materialJointChordMin": [
-      0.8743,
-      0.99077,
-      0.99997
+      0.9049,
+      0.99008,
+      0.9999
      ],
      "materialJointChordMax": [
-      1.12408,
-      1.00151,
-      1.00001
+      1.08617,
+      1.00066,
+      1.0001
      ],
      "materialPatchAreaFractionRange": [
-      0.98733,
-      1.00545
+      0.98925,
+      1.00673
      ],
      "distalTriangleAreaMinMax": [
-      0.91044,
-      1.05773
+      0.79589,
+      1.16752
      ],
      "distalTriangleAreaP02P98": [
-      0.95874,
-      1.02626
+      0.90008,
+      1.06524
      ],
      "shaftSingularMinMax": [
-      0.77459,
-      1.22551
+      0.69966,
+      1.27008
      ],
      "shaftCoreTriangleAreaRange": [
-      0.91044,
-      1.05773
+      0.85579,
+      1.12515
      ],
      "pawAreaRange": [
       1.0,
@@ -2022,14 +2022,14 @@
       1.0
      ],
      "foreAftToeRangePx": [
-      -34.55728,
-      20.98014
+      -34.85476,
+      20.9841
      ],
      "stifleOrElbowXRangePx": [
-      -22.07341,
-      14.53384
+      -20.15721,
+      10.06315
      ],
-     "maxHipOrScapulaGlidePx": 3.456
+     "maxHipOrScapulaGlidePx": 3.485
     }
    }
   },

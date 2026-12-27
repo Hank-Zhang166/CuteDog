@@ -33,7 +33,8 @@ internal enum class LifeSection(val key: String, val title: String, val tint: Co
     ANNIVERSARY("anniversary", "纪念日", Color(0xFFF3BB95)),
     ITEMS("items", "东西放哪了", Color(0xFFD5BEA3)),
     CHECKLIST("checklist", "出门清单", Color(0xFFC0CFAC)),
-    FOOD("food", "今天吃什么", Color(0xFFF6D587))
+    FOOD("food", "今天吃什么", Color(0xFFF6D587)),
+    TRIP("trip", "旅行计划", Color(0xFFB3D7CA))
 }
 
 @Composable
@@ -70,6 +71,7 @@ internal fun LifeScreen(
                     LifeSection.ITEMS -> ItemPage(review?.action)
                     LifeSection.CHECKLIST -> ChecklistPage(review?.action)
                     LifeSection.FOOD -> FoodPage(review?.action)
+                    LifeSection.TRIP -> TripPage(review?.action)
                     LifeSection.MEMO -> Unit
                 }
                 }
@@ -101,13 +103,14 @@ internal fun HomeTools(pending: Int, open: (LifeSection) -> Unit) {
         val cell = (maxWidth - gap * (columns - 1)) / columns
         val icon = (cell * .69f).coerceIn(56.dp, 96.dp)
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-            for (row in LifeSection.entries.chunked(columns)) {
+            for (row in LifeSection.entries.filterNot { it == LifeSection.TRIP }.chunked(columns)) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (entry in row) {
                         LifeTile(entry, icon, pending, Modifier.weight(1f).fillMaxHeight()) { open(entry) }
                     }
                 }
             }
+            TravelTile { open(LifeSection.TRIP) }
         }
     }
 }
@@ -162,7 +165,8 @@ internal fun VoiceExamples(close: () -> Unit) {
         LifeSection.ANNIVERSARY to "记一下妈妈的生日是六月八号",
         LifeSection.ITEMS to "记住护照放在衣柜第二层\n护照放哪了",
         LifeSection.CHECKLIST to "把护照加入旅行清单\n勾选旅行清单里的雨伞",
-        LifeSection.FOOD to "把牛肉面加入正餐\n帮我抽个早餐"
+        LifeSection.FOOD to "把牛肉面加入正餐\n今天中午我吃什么嘛？",
+        LifeSection.TRIP to "记个行程，明天下午两点到三点半，坐地铁去植物园，备注西门入园\n下一站去哪？"
     )
     AlertDialog(onDismissRequest = close, title = { Text("试着这样说") },
         text = {
@@ -187,6 +191,7 @@ internal fun VoiceExamples(close: () -> Unit) {
 /** The six clay miniatures share one transparent 3 by 2 atlas. */
 @Composable
 internal fun LifeObject(entry: LifeSection, side: Dp) {
+    if (entry == LifeSection.TRIP) return TravelSuitcase(side)
     val atlas = ImageBitmap.imageResource(R.drawable.life_icons)
     Canvas(Modifier.size(side)) {
         val cell = atlas.width / 3

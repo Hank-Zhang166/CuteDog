@@ -18,7 +18,8 @@ private val pages = mapOf(
     "备忘录" to "memo", "待办" to "memo", "待办事项" to "memo",
     "经期" to "cycle", "经期记录" to "cycle", "纪念日" to "anniversary",
     "东西放哪了" to "items", "物品位置" to "items", "收纳柜" to "items",
-    "出门清单" to "checklist", "今天吃什么" to "food", "菜单" to "food"
+    "出门清单" to "checklist", "今天吃什么" to "food", "菜单" to "food",
+    "旅行计划" to "trip", "旅行行程" to "trip", "行程" to "trip", "行程表" to "trip"
 )
 private val polite = Regex("""^(?:(?:嘿|嗨|你好|糯米|小狗|麻烦你?|请你?|帮我|给我|可不可以帮我|能不能帮我)[\s,，。!！]*)+""")
 private val plainOpen = Regex("""^(?:打开|查看|看看|进入|看一下)(?:我的)?(.+?)(?:吧|页面)?$""")
@@ -35,8 +36,11 @@ internal fun parseVoiceAction(transcript: String, now: ZonedDateTime = ZonedDate
     plainOpen.matchEntire(compact)?.let { match ->
         pages[match.groupValues[1]]?.let { return OpenPage(it) }
     }
+    if ("提醒我" in text) return parseMemoVoice(text, now)
+    parseLocalQuestion(compact.replace(",", ""), now.toLocalDate())?.let { return it }
     if (memoRequest.containsMatchIn(text)) return parseMemoVoice(text, now)
     return parseChoiceVoice(compact)
+        ?: parseTripVoice(text, now.toLocalDate())
         ?: parseDateVoice(compact.replace(",", "").replace("、", ""), now.toLocalDate())
         ?: parseItemVoice(compact)
         ?: parseMemoVoice(text, now)

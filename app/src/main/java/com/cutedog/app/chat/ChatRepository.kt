@@ -52,9 +52,19 @@ class ChatRepository private constructor(context: Context, databaseName: String,
         return insert(helper.writableDatabase, role, content, voice).also { helper.notifyMessagesChanged() }
     }
 
-    internal fun addVoiceCommand(text: String) =
-        insert(helper.writableDatabase, "user", text, voice = true, localCommand = true)
-            .also { helper.notifyMessagesChanged() }
+    /** Both halves are excluded from remote context and from retry, even after deleting one. */
+    internal fun addVoiceCommand(text: String, voice: Boolean = true, answer: String? = null): ChatMessage {
+        val db = helper.writableDatabase
+        db.beginTransaction()
+        val question = try {
+            val row = insert(db, "user", text, voice, localCommand = true)
+            if (answer != null) insert(db, "assistant", answer, voice, row.id, localCommand = true)
+            db.setTransactionSuccessful()
+            row
+        } finally { db.endTransaction() }
+        helper.notifyMessagesChanged()
+        return question
+    }
 
     /** A retry or a late response from a second window cannot duplicate a reply or recreate a deleted turn. */
     fun saveReply(userMessageId: Long, text: String): ChatMessage? {

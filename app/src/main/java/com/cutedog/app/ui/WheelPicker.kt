@@ -187,6 +187,17 @@ internal fun DateWheelDialog(
 }
 
 @Composable
+internal fun TimeWheelDialog(
+    title: String, initial: LocalTime, onDismiss: () -> Unit, onPick: (LocalTime) -> Unit
+) {
+    val hour = wheel("hour", "时", 0..23, initial.hour)
+    val minute = wheel("minute", "分", 0..59, initial.minute)
+    WheelDialog(title, listOf(hour, minute), onDismiss, "24 小时制") {
+        onPick(LocalTime.of(hour.value, minute.value))
+    }
+}
+
+@Composable
 private fun WheelField(label: String, text: String, modifier: Modifier, enabled: Boolean, open: () -> Unit) {
     val focus = LocalFocusManager.current
     val c = MaterialTheme.colorScheme

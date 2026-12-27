@@ -703,6 +703,10 @@ def main():
                     raise AssertionError("Desktop-only pet still covers the dialer")
                 time.sleep(.4)
             metadata["overlay_observed"]["hidden_over_dialer"] = True
+        else:
+            if not any(device.visible_overlays()):
+                raise AssertionError("Pet disappeared when switching to the dialer")
+            metadata["overlay_observed"]["visible_over_dialer"] = True
         external_touch = device.screenshot("overlay-launcher-touch")
         metadata["overlay_observed"].update(launcher_touch_observed=True, external_package=dialer_package)
         returned_frame, _ = device.wait_home_overlay()

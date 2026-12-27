@@ -206,6 +206,18 @@ class PetBrain(seed: Long = System.nanoTime()) {
         val evening = hour(context) in 19..21
         if (policy.id in recent) score *= .18
         if (policy.family == currentFamily && policy.family !in setOf(Family.REST, Family.LOOK)) score *= .4
+        // The desktop pet peeks over the edge after ten idle seconds.
+        // Favour one short, readable gesture while it is still fully visible.
+        // Explicit interactions, charging and quiet periods keep their priority.
+        if (idleAge in 1.5..7.0 && clock >= interactionHoldUntil && !context.charging &&
+            !context.powerSaving && !context.quiet && context.activity != "quiet") {
+            score *= when (policy.id) {
+                "walk" -> 5.0
+                "trot" -> 3.0
+                "hop" -> if (context.muted) 20.0 else 9.0
+                else -> 1.0
+            }
+        }
         when (policy.family) {
             Family.REST -> {
                 if (context.charging || context.powerSaving || context.quiet || evening) score *= 2.7
@@ -320,7 +332,8 @@ class PetBrain(seed: Long = System.nanoTime()) {
             "happy" to listOf("happy", "tail_wag", "excited"), "calm" to listOf("soothe", "relax", "sit_idle"),
             "sleep" to listOf("sleep", "curl_idle", "sit_idle", "relax"),
             "curious" to listOf("curious", "tilt", "focus"), "cuddle" to listOf("cuddle", "nuzzle", "belly_up", "soothe", "relax"),
-            "wave" to listOf("wave", "call"), "jump" to listOf("jump", "hop"), "treat" to listOf("treat"),
+            "wave" to listOf("wave", "call"), "jump" to listOf("jump", "hop"),
+            "hop" to listOf("hop"), "treat" to listOf("treat"),
             "ball" to listOf("play_ball"), "follow" to listOf("follow", "look_left", "look_right"),
             "finger_follow" to listOf("stand", "breathe"), "trot" to listOf("trot", "walk"),
             "excited" to listOf("excited", "happy"),

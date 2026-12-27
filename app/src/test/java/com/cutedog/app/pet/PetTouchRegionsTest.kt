@@ -28,6 +28,11 @@ class PetTouchRegionsTest {
         point("groom", 44, 266, 212, PetPart.HEAD) // nose, not the paw from scratching
         point("wave", 12, 138, 166, PetPart.HEAD)
         point("wave", 12, 107, 346, PetPart.PAW)
+        point("wave", 30, 208, 105, PetPart.HEAD)
+        point("wave", 30, 147, 123, PetPart.PAW)
+        point("wave", 30, 248, 156, PetPart.PAW)
+        point("wave", 30, 197, 408, PetPart.PAW)
+        point("wave", 30, 326, 266, PetPart.TAIL)
         point("curl", 13, 157, 416, PetPart.PAW)
         point("stretch", 10, 168, 177, PetPart.HEAD)
         point("lie", 9, 165, 174, PetPart.HEAD)
