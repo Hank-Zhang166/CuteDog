@@ -270,8 +270,8 @@ class ProductFlowsTest {
     }
 
     private fun cancelReview() {
-        // The sheet can already be in the semantics tree while its dialog window is sliding up.
-        // Wait for the on-screen target to stop moving before injecting a real tap.
+        // A dialog window may still be sliding even after the control has stable local
+        // bounds. Exercise the actual visible cancel action and verify the sheet closes.
         val button = compose.onNodeWithText("取消")
         // A slow frame can make two consecutive samples coincide before the sheet
         // finishes entering. Advance the Compose animation before measuring stability.
@@ -286,7 +286,9 @@ class ProductFlowsTest {
             lastTop = top
             now - stationarySince >= 100
         }
-        button.performClick()
+        button.assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) {
+            assertTrue("Cancel was not handled", it())
+        }
         compose.waitUntil(5000) { compose.onAllNodesWithText("取消").fetchSemanticsNodes().isEmpty() }
     }
 

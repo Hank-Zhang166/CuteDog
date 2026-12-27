@@ -114,8 +114,32 @@ class TripFlowTest {
             assertEquals(2200, store.strips(stop.photos.first()).sumOf { it.second })
             assertEquals(3, store.strips(stop.photos.first()).size)
             sources.forEach(camera::discardCamera)
-            awaitTag("trip_stop_${stop.id}")
-            awaitTag("trip_thumbnail", 2)
+            // Both previews must still decode after the temporary camera files are gone.
+            stop.photos.forEach { token ->
+                requireNotNull(store.image(token, 0, true)) { "Missing saved thumbnail" }.recycle()
+            }
+            val stopTag = "trip_stop_${stop.id}"
+            awaitTag(stopTag)
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithTag("trip_save").fetchSemanticsNodes().isEmpty()
+            }
+            compose.onNodeWithTag(stopTag).performScrollTo().assertIsDisplayed()
+            // Scope to the saved card, never count previews in the outgoing editor.
+            val onCard = hasAnyAncestor(hasTestTag(stopTag))
+            for (number in 1..2) {
+                val photo = hasContentDescription("截图 $number") and onCard
+                compose.onNode(photo, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+                val decoded = hasTestTag("trip_thumbnail") and hasAnyAncestor(photo)
+                try {
+                    compose.waitUntil(15_000) {
+                        compose.onAllNodes(decoded, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+                    }
+                    compose.onNode(decoded, useUnmergedTree = true).assertIsDisplayed()
+                } catch (error: AssertionError) {
+                    throw AssertionError("Saved photo $number: " +
+                        compose.onNodeWithTag(stopTag, useUnmergedTree = true).printToString(), error)
+                }
+            }
             capture("itinerary")
             val fullHeight = exportFixture("trip-all", singleDay = false)
             val dayHeight = exportFixture("trip-day", singleDay = true)
@@ -133,8 +157,15 @@ class TripFlowTest {
             awaitTag("trip_stop_${stop.id}")
             compose.onNodeWithTag("trip_stop_${stop.id}").performClick()
             awaitTag("trip_save")
-            compose.onNodeWithContentDescription("移除截图 1").performScrollTo().performClick()
-            compose.onNodeWithTag("trip_save").performClick()
+            // The scrollable editor and its lazy photo row move on different axes. Invoke
+            // the visible remove button itself, not the partially clipped thumbnail behind it.
+            compose.onNodeWithContentDescription("移除截图 1").performScrollTo()
+                .assertIsDisplayed().assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithContentDescription("移除截图 2").fetchSemanticsNodes().isEmpty()
+            }
+            compose.onNodeWithContentDescription("移除截图 1").assertExists()
+            compose.onNodeWithTag("trip_save").assertIsDisplayed().assertIsEnabled().performClick()
             compose.waitUntil(10_000) { store.list().single { it.id == stop.id }.photos.size == 1 }
             assertTrue(store.strips(stop.photos.first()).isEmpty())
             assertFalse(store.strips(stop.photos.last()).isEmpty())

@@ -46,6 +46,7 @@ class ReviewedPetDeviceTest {
     private companion object {
         const val MENU_WINDOW = "CuteDog interaction panel"
         const val OUTSIDE_TOUCH_WINDOW = "CuteDog outside touch"
+        const val PEEK_WINDOW = "CuteDog edge peek"
         val windowFrame = Regex("""\b(?:mFrame|frame)=\[(-?\d+),\s*(-?\d+)\]\[(-?\d+),\s*(-?\d+)\]""")
         val overlayType = Regex("""\b(?:ty|type)=(?:0x0*7f6|2038|APPLICATION_OVERLAY)\b""", RegexOption.IGNORE_CASE)
     }
@@ -187,7 +188,7 @@ class ReviewedPetDeviceTest {
                     // Launcher and a non-focusable overlay may publish their accessibility
                     // windows at different times. Ask WindowManager for the actual surface.
                     val petWindow = windowStates().firstOrNull {
-                        it.contains(pkg) && !it.contains(MENU_WINDOW) && !it.contains(OUTSIDE_TOUCH_WINDOW) &&
+                        it.contains(pkg) && !it.contains(MENU_WINDOW) && !it.contains(OUTSIDE_TOUCH_WINDOW) && !it.contains(PEEK_WINDOW) &&
                             overlayType.containsMatchIn(it)
                     }
                     petWindow?.let(::frameOf)?.let(rect::set)
@@ -213,7 +214,7 @@ class ReviewedPetDeviceTest {
             // UiAutomation injects into, including status bar offsets on older ROMs.
             val dump = shell("dumpsys input")
             for (line in dump.lineSequence()) {
-                if (!line.contains(pkg) || line.contains(MENU_WINDOW) || line.contains(OUTSIDE_TOUCH_WINDOW) ||
+                if (!line.contains(pkg) || line.contains(MENU_WINDOW) || line.contains(OUTSIDE_TOUCH_WINDOW) || line.contains(PEEK_WINDOW) ||
                     !overlayType.containsMatchIn(line) || line.contains("visible=false") ||
                     line.contains("NOT_TOUCHABLE") || line.contains("NOT_VISIBLE") || line.contains("touchableRegion=<empty>")) continue
                 frameOf(line)?.let { return it }
@@ -223,7 +224,7 @@ class ReviewedPetDeviceTest {
             val surface = windowStates()
                 .firstOrNull { window ->
                     window.lineSequence().firstOrNull()?.contains(pkg) == true &&
-                        !window.contains(MENU_WINDOW) && !window.contains(OUTSIDE_TOUCH_WINDOW) &&
+                        !window.contains(MENU_WINDOW) && !window.contains(OUTSIDE_TOUCH_WINDOW) && !window.contains(PEEK_WINDOW) &&
                         overlayType.containsMatchIn(window) && window.contains("Surface: shown=true") &&
                         window.contains("isVisible=true") && !window.contains("NOT_TOUCHABLE")
                 }
@@ -238,12 +239,12 @@ class ReviewedPetDeviceTest {
         // The centre of the overlay window can be clear sky when the dog lies down. For
         // menu/drag smoke tests press interior coat. The region-specific test uses hand-picked
         // artwork coordinates independently of this table and checks the actually played clip.
-        fun bodyPoint(): Pair<Float,Float> {
+        fun bodyPoint(preparedWindow: Rect? = null): Pair<Float,Float> {
             var point: Pair<Float,Float>? = null
             await("No visible painted body target in the floating window", 8000) {
                 // Obtain the slow system dump before sampling the pose. A dog settling onto
                 // its side can leave a formerly central tap in the air above its back.
-                val window = inputWindowFrame() ?: return@await false
+                val window = preparedWindow ?: inputWindowFrame() ?: return@await false
                 val current = snapshot() ?: return@await false
                 val frame = current.optInt("displayedFrameIndex", -1)
                 val clip = current.optString("displayedClip")
@@ -302,23 +303,34 @@ class ReviewedPetDeviceTest {
                 visible
             }
         }
-        fun awaitDogInput() {
+        fun awaitDogInput(): Rect {
             var usableSince = 0L
             var previousFrame: Rect? = null
+            var woke = false
+            val mayWake = scene == InteractionScene.DESKTOP_DISMISSAL || scene == InteractionScene.DESKTOP_MICROPHONE
             await("Dog window did not receive touch ownership after the menu closed", 9000) {
                 val frame = inputWindowFrame()
+                // A slow Home transition can outlast the ten-second idle period.
+                // Wake the real head once, then wait for the whole body to settle.
+                if (frame == null && !woke && mayWake) {
+                    namedMenuWindow(PEEK_WINDOW)?.let(::frameOf)?.let { head ->
+                        tap(head.exactCenterX(), head.exactCenterY())
+                        woke = true
+                    }
+                }
                 val now = SystemClock.uptimeMillis()
                 if (frame == null) usableSince = 0L
                 else if (frame != previousFrame || usableSince == 0L) usableSince = now
                 previousFrame = frame
                 usableSince != 0L && now - usableSince >= 700
             }
+            return requireNotNull(previousFrame)
         }
-        fun touchDog(twice: Boolean) {
-            awaitDogInput()
+        fun touchDog(twice: Boolean, preparedWindow: Rect? = null) {
+            if (preparedWindow == null) awaitDogInput()
             // Dispatch each physical event to Android. UiAutomation's shell command API
             // does not provide an interactive shell for a compound "tap; sleep; tap".
-            val (x,y) = bodyPoint()
+            val (x,y) = bodyPoint(preparedWindow)
             repeat(if (twice) 2 else 1) { step ->
                 val down = SystemClock.uptimeMillis()
                 sendTouch(MotionEvent.ACTION_DOWN, down, x, y, sync = false)
@@ -418,8 +430,7 @@ class ReviewedPetDeviceTest {
             return panel
         }
         fun verifyDisplayLayer() {
-            val title = "CuteDog edge peek"
-            fun peekBox() = namedMenuWindow(title)?.let(::frameOf)
+            fun peekBox() = namedMenuWindow(PEEK_WINDOW)?.let(::frameOf)
             fun awaitFull() {
                 await("Dog must be above the foreground app", 8000) { dog() != null && inputWindowFrame() != null && peekBox() == null }
             }
@@ -498,26 +509,56 @@ class ReviewedPetDeviceTest {
             return try { requireNotNull(screenshot.copy(Bitmap.Config.ARGB_8888, false)) }
             finally { screenshot.recycle() }
         }
-        // Launcher can own focus before the wallpaper and dock finish their transition.
-        // Take a stable reference before touching the dog. Never resample after opening the panel.
-        fun stableLauncher(): Bitmap {
-            val dog = bounds().apply { inset(-24, -24) }
-            val deadline = SystemClock.uptimeMillis() + 5000L
-            var previous = screenshotForPixelComparison()
-            while (SystemClock.uptimeMillis() < deadline) {
-                SystemClock.sleep(160)
-                val current = screenshotForPixelComparison()
-                var changed = 0
-                for (yg in 2..17) for (xg in 1..19) {
-                    val x = current.width * xg / 20
-                    val y = current.height * yg / 20
-                    if (!dog.contains(x, y) && previous.getPixel(x, y) != current.getPixel(x, y)) changed++
-                }
-                previous.recycle()
-                if (changed <= 3) return current
-                previous = current
+        // Wait for both overlay surfaces to leave and for input to return BEFORE sampling.
+        // Home may already be resumed while the wallpaper, dock or previous panel is animating.
+        fun stableLauncher(launcher: String): Pair<Bitmap,Rect> {
+            await("Launcher not exposed after closing both menu windows", 8000) {
+                windowStates().none {
+                    val name = it.lineSequence().firstOrNull().orEmpty()
+                    name.contains(MENU_WINDOW) || name.contains(OUTSIDE_TOUCH_WINDOW)
+                } && foregroundActivity() == launcher
             }
-            previous.recycle()
+            var body = awaitDogInput()
+            val deadline = SystemClock.uptimeMillis() + 5000L
+            do {
+                val mask = Rect(body).apply { inset(-24, -24) }
+                val reference = screenshotForPixelComparison()
+                var ready = false
+                try {
+                    // Compare the full sequence to one fixed reference. Two consecutive
+                    // captures of one stalled compositor frame do not establish stability.
+                    val start = SystemClock.uptimeMillis()
+                    var matches = 0
+                    while (SystemClock.uptimeMillis() < deadline) {
+                        SystemClock.sleep(160)
+                        val current = screenshotForPixelComparison()
+                        var changed = 0
+                        try {
+                            assertEquals(reference.width, current.width)
+                            assertEquals(reference.height, current.height)
+                            for (yg in 2..17) for (xg in 1..19) {
+                                val x = current.width * xg / 20
+                                val y = current.height * yg / 20
+                                if (!mask.contains(x,y) && reference.getPixel(x,y) != current.getPixel(x,y)) changed++
+                            }
+                        } finally { current.recycle() }
+                        if (snapshot()?.optBoolean("visible") != true) {
+                            body = awaitDogInput()
+                            break
+                        }
+                        if (changed > 3) break
+                        matches++
+                        if (matches >= 3 && SystemClock.uptimeMillis() - start >= 640) {
+                            if (inputWindowFrame() != body) {
+                                body = awaitDogInput()
+                                break
+                            }
+                            ready = true
+                            return reference to body
+                        }
+                    }
+                } finally { if (!ready) reference.recycle() }
+            } while (SystemClock.uptimeMillis() < deadline)
             throw AssertionError("Launcher did not settle before opening the menu")
         }
         fun assertLauncherPixelsUnchanged(before: Bitmap, menu: Rect, dogBefore: Rect) {
@@ -716,10 +757,9 @@ class ReviewedPetDeviceTest {
                 val launcher = requireNotNull(foregroundActivity())
                 assertTrue("Expected Launcher beneath the overlay: $launcher", launcher.contains("launcher", ignoreCase = true))
                 if (voice != null) {
-                    val baseline = stableLauncher()
+                    val (baseline, dogBefore) = stableLauncher(launcher)
                     try {
-                        val dogBefore = bounds()
-                        touchDog(true)
+                        touchDog(true, dogBefore)
                         val panel = assertBoundedOverlay(launcher)
                         assertLauncherPixelsUnchanged(baseline, panel, dogBefore)
                         val mic = menuBounds("按住说话")
@@ -818,16 +858,15 @@ class ReviewedPetDeviceTest {
                     await("Outside tap did not dismiss the menu after chatting", 5_000) { namedMenuWindow() == null }
                     return@use
                 }
-                val petOutside = bounds()
-                touchDog(true)
+                val petOutside = awaitDogInput()
+                touchDog(true, petOutside)
                 await("Menu missing before touching the dog outside the card", 8000) { label("投球") != null }
                 awaitMenuInput()
                 tap(petOutside.exactCenterX(), petOutside.exactCenterY())
                 await("The floating dog intercepted the menu's outside tap", 5000) { namedMenuWindow() == null }
-                val baseline = stableLauncher()
+                val (baseline, dogBefore) = stableLauncher(launcher)
                 try {
-                    val dogBefore = bounds()
-                    touchDog(true)
+                    touchDog(true, dogBefore)
                     awaitMenuInput()
                     val panel = assertBoundedOverlay(launcher)
                     assertLauncherPixelsUnchanged(baseline, panel, dogBefore)
