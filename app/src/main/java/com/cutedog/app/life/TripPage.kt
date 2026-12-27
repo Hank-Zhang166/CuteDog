@@ -17,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +59,7 @@ internal fun TripPage(action: VoiceAction? = null) {
     var review by rememberSaveable { mutableStateOf(action is TripDraft) }
     var editing by rememberSaveable { mutableStateOf<TripStop?>(null) }
     var managing by rememberSaveable { mutableStateOf(false) }
+    var exporting by rememberSaveable { mutableStateOf(false) }
     var stops by remember { mutableStateOf<List<TripStop>?>(null) }
     var failed by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
@@ -165,20 +167,30 @@ internal fun TripPage(action: VoiceAction? = null) {
                     initiallyOpen = unplanned) { editing = ideas[it].asStop(name, day) }
             }
             item("local") {
-                Text("行程和截图仅保存在这台设备上", color = colors.onSurfaceVariant,
+                Text("行程保存在本机。导出的长图可单独分享。", color = colors.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(6.dp))
             }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!unplanned) CreamButton(onClick = { managing = true }, modifier = Modifier.testTag("trip_switch")) {
-                Text("我的旅行")
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+            val compact = maxWidth < 319.dp * LocalDensity.current.fontScale
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (!unplanned) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { managing = true }, contentPadding = PaddingValues(3.dp),
+                        modifier = Modifier.weight(.82f).heightIn(min = 50.dp).testTag("trip_switch")) {
+                        Text("我的旅行")
+                    }
+                    TripExportButton(Modifier.weight(1.1f)) { exporting = true }
+                    if (!compact) TripPrimary("添加一站", Modifier.weight(1.22f).testTag("trip_add"),
+                        icon = MemoIcon.ADD) { add(day) }
+                }
+                if (unplanned || compact) TripPrimary(if (unplanned) "添加第一站" else "添加一站",
+                    Modifier.fillMaxWidth().testTag("trip_add"), icon = MemoIcon.ADD) { add(day) }
             }
-            TripPrimary(if (unplanned) "添加第一站" else "添加一站", Modifier.weight(1f).testTag("trip_add"),
-                icon = MemoIcon.ADD) { add(day) }
         }
     }
 
+    if (exporting && !unplanned) TripExportDialog(store, route, day) { exporting = false }
     if (managing) TripManager(rows, name, store, close = { managing = false },
         create = {
             managing = false

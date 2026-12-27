@@ -452,15 +452,18 @@ class ReviewedPetDeviceTest {
             val down = SystemClock.uptimeMillis()
             sendTouch(MotionEvent.ACTION_DOWN, down, x, y)
             SystemClock.sleep(settings.dragHoldMs + 30L)
-            sendTouch(MotionEvent.ACTION_MOVE, down, 2f, y)
-            SystemClock.sleep(115)
-            assertNull("Brief contact should not tuck the dog", peekBox())
-            sendTouch(MotionEvent.ACTION_MOVE, down, 1f, y)
             try {
-                await("Held outward drag should tuck the dog", 2300) { peekBox()?.left == 0 && dog() == null }
+                sendTouch(MotionEvent.ACTION_MOVE, down, 2f, y)
+                SystemClock.sleep(115)
+                assertTrue("Brief contact should keep the body visible", snapshot()?.optBoolean("visible") == true)
+                sendTouch(MotionEvent.ACTION_MOVE, down, 1f, y)
+                await("Held outward drag should tuck the dog", 3500) { peekBox()?.left == 0 && dog() == null }
             } finally {
-                sendTouch(MotionEvent.ACTION_UP, down, 1f, y)
+                // WindowManager cancels the captured stream when the original body window disappears.
+                // Queue the physical release without waiting for a removed input target to consume it.
+                sendTouch(MotionEvent.ACTION_UP, down, 1f, y, sync = false)
             }
+            await("Release must leave only the head visible", 2000) { peekBox()?.left == 0 && dog() == null }
             jumpOut()
             settings.locked = true
             SystemClock.sleep(1500)

@@ -646,7 +646,30 @@ def main():
                                         "small_non_modal_window": True}
         (args.output / "overlay-window-before.txt").write_text(window)
         first = device.screenshot("overlay-on-launcher")
-        # The dog can walk while the screenshot and accessibility tree are being collected.
+        # A slow screenshot or accessibility dump can outlast the active 10s.
+        # Observe the actual head, tap it once, and only then measure the drag.
+        if "edgePeek" in device.adb("shell", "dumpsys", "activity", "service",
+                                    PACKAGE + "/com.cutedog.app.pet.OverlayService"):
+            def wait_form(head):
+                deadline = time.monotonic() + 16
+                while time.monotonic() < deadline:
+                    for block in device.visible_overlays():
+                        if ("CuteDog edge peek" in block) == head:
+                            try:
+                                rect, state = device.overlay_frame()
+                                if ("CuteDog edge peek" in state) == head:
+                                    return rect
+                            except AssertionError:
+                                pass
+                    time.sleep(.2)
+                raise AssertionError("Expected a visible " + ("head" if head else "dog") + " window")
+            x1, y1, x2, y2 = wait_form(True)
+            device.adb("shell", "input", "tap", (x1+x2)//2, (y1+y2)//2)
+            full = wait_form(False)
+            if full[2] - full[0] <= x2 - x1:
+                raise AssertionError("Tap did not restore the full dog")
+            metadata["overlay_observed"]["idle_head"] = [x1, y1, x2, y2]
+            time.sleep(1.6)
         before, _ = device.overlay_frame()
         left, top, right, bottom = before
         cx, cy = (left + right) // 2, (top + bottom) // 2

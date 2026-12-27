@@ -3,6 +3,9 @@ package com.cutedog.app.life
 import android.app.Activity
 import android.content.ClipData
 import android.content.Intent
+import android.content.ContentUris
+import android.graphics.BitmapFactory
+import android.provider.MediaStore
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -112,6 +115,10 @@ class TripFlowTest {
             awaitTag("trip_stop_${stop.id}")
             awaitTag("trip_thumbnail", 2)
             capture("itinerary")
+            val fullHeight = exportFixture("trip-all", singleDay = false)
+            val dayHeight = exportFixture("trip-day", singleDay = true)
+            assertTrue("A full trip should include the other days and both uncropped photos", fullHeight > dayHeight + 2800)
+            assertTrue("The header and both stops must remain in the text-only export", dayHeight > 850)
             compose.onNodeWithContentDescription("截图 1").performClick()
             awaitTag("trip_gallery")
             awaitTag("trip_strip_0")
@@ -138,6 +145,40 @@ class TripFlowTest {
             sources.forEach(camera::discardCamera)
             store.deleteTrip(trip)
         }
+    }
+
+    private fun exportFixture(name: String, singleDay: Boolean): Int {
+        val resolver = app.contentResolver
+        val images = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        fun owned() = resolver.query(images, arrayOf("_id"),
+            "relative_path=? AND owner_package_name=? AND mime_type=? AND is_pending=0",
+            arrayOf("Pictures/CuteDog/", app.packageName, "image/png"), null)!!.use { c ->
+            buildSet { while (c.moveToNext()) add(c.getLong(0)) }
+        }
+        val before = owned()
+        compose.onNodeWithTag("trip_export").performClick()
+        if (singleDay) {
+            compose.onNodeWithTag("trip_export_day").performClick()
+            compose.onNodeWithTag("trip_export_photos").performClick()
+        }
+        compose.onNodeWithTag("trip_export_save").performClick()
+        compose.waitUntil(40_000) { compose.onAllNodesWithTag("trip_export_success", useUnmergedTree = true)
+            .fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("trip_export_share").assertIsEnabled()
+        compose.onNodeWithTag("trip_export_close").performClick()
+        val item = ContentUris.withAppendedId(images, (owned() - before).single())
+        try {
+            val file = File(app.getExternalFilesDir(null), "travel-preview/$name.png")
+            resolver.openInputStream(item)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, options)
+            assertEquals("image/png", options.outMimeType)
+            assertEquals(1080, options.outWidth)
+            val scaled = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 4 })
+            assertNotNull(scaled)
+            scaled?.recycle()
+            return options.outHeight
+        } finally { resolver.delete(item, null, null) }
     }
 
     private fun awaitTag(tag: String, count: Int = 1) {
