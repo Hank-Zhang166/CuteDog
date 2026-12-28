@@ -856,6 +856,10 @@ class ReviewedPetDeviceTest {
                             await("Missing voice draft: $heading", 10_000) {
                                 label(heading) != null && namedMenuWindow() == null
                             }
+                            // Leaving an unsaved memo open intentionally prompts before replacing it.
+                            // Check dismissal here, persistence is covered separately in ProductFlowsTest.
+                            choose("取消", inPetMenu = false)
+                            await("Could not dismiss $heading", 7000) { label(heading) == null }
                             shell("input keyevent KEYCODE_HOME")
                             await("Did not return to desktop after $heading", 8000) {
                                 foregroundActivity() == launcher && label(heading) == null
