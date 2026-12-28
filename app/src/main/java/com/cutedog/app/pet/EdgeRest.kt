@@ -2,6 +2,20 @@ package com.cutedog.app.pet
 
 import com.cutedog.app.pet.PetSpace.Box
 import com.cutedog.app.pet.PetSpace.Point
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/** Half the face area. Very small pets still get an inward 48 dp touch target. */
+internal data class PeekSize(val drawing: Int, val target: Int) {
+    companion object {
+        fun forPet(width: Int, density: Float): PeekSize {
+            val full = (width * .51f).roundToInt().coerceIn((54 * density).roundToInt(),
+                (90 * density).roundToInt()).coerceAtMost(width)
+            val drawing = (full * sqrt(.5f)).roundToInt().coerceAtLeast(1)
+            return PeekSize(drawing, maxOf(drawing, (48 * density).roundToInt()).coerceAtMost(width))
+        }
+    }
+}
 
 /** Positions are centres of the full dog. Bounds already exclude the pet radius and system bars. */
 internal enum class Rim(val x: Int, val y: Int, val tilt: Float) {

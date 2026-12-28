@@ -496,8 +496,8 @@ class OverlayService : Service() {
         }
         pet.cancelContact()
         val anchor = rim.anchor(position, spaceArea)
-        val size = (params.width * .51f).roundToInt().coerceIn((54 * resources.displayMetrics.density).roundToInt(),
-            (90 * resources.displayMetrics.density).roundToInt()).coerceAtMost(params.width)
+        val head = PeekSize.forPet(params.width, resources.displayMetrics.density)
+        val size = head.target
         val win = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             params.flags, PixelFormat.TRANSLUCENT).apply {
             setTitle("CuteDog edge peek")
@@ -510,7 +510,7 @@ class OverlayService : Service() {
         }
         fun park() {
             if (!tucking) return
-            val view = PeekHeadView(this, image, rim, prefs.name)
+            val view = PeekHeadView(this, image, rim, prefs.name, head.drawing)
             view.talk.listener = ::talkToDog
             view.drag = { phase, dx, dy -> moveHead(view, win, phase, dx, dy) }
             view.setOnClickListener { if (peek === view) leaveEdge(jump = true) }

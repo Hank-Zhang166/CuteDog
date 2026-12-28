@@ -29,6 +29,16 @@ class EdgeRestTest {
         assertEquals(10_000L, EdgePush.IDLE_MS)
     }
 
+    @Test fun headOccupiesHalfThePaintedAreaAndKeepsAnAccessibleTarget() {
+        val standard = PeekSize.forPet(378, 2.625f)
+        assertEquals(.5f, standard.drawing * standard.drawing / (193f * 193f), .01f)
+        assertEquals(standard.drawing, standard.target)
+        val small = PeekSize.forPet(96, 1f)
+        assertEquals(38, small.drawing)
+        assertEquals(48, small.target)
+        assertEquals(64, PeekSize.forPet(264, 1f).drawing)
+    }
+
     @Test fun outwardComponentDocksImmediatelyWithoutADeadline() {
         for (edge in Rim.entries) {
             val at = edge.anchor(Point(200f, 300f), area)

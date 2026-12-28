@@ -11,7 +11,8 @@ import android.os.SystemClock
 import kotlin.math.min
 
 /** The front-facing midpoint of the existing turn clip. The window itself ends at the ruff. */
-internal class PeekHeadView(context: Context, private val head: Bitmap, val rim: Rim, name: String) : View(context) {
+internal class PeekHeadView(context: Context, private val head: Bitmap, val rim: Rim, name: String,
+                            private val drawingSize: Int) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val prefs = PetSettings(context)
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
@@ -70,9 +71,14 @@ internal class PeekHeadView(context: Context, private val head: Bitmap, val rim:
     }
 
     override fun onDraw(canvas: Canvas) {
-        val side = min(width, height).toFloat()
+        val side = min(drawingSize, min(width, height)).toFloat()
         val scale = side / 211f
         canvas.save()
+        // Extra touch padding belongs on the inside, not between fur and edge.
+        val left = (width - side) * (1 + rim.x) / 2
+        val top = (height - side) * (1 + rim.y) / 2
+        canvas.clipRect(left, top, left + side, top + side)
+        canvas.translate(left + (side - width) * .5f, top + (side - height) * .5f)
         canvas.translate(width * .5f + rim.x * side * .06f, height * .5f + rim.y * side * .06f)
         // A tiny inquisitive lean around the resting neck, never a size pulse.
         val rest = !prefs.reducedMotion && !prefs.lowPower && touch == null

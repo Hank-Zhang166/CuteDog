@@ -477,6 +477,13 @@ class ReviewedPetDeviceTest {
             await("No head after inactivity", 13_000) { peekBox() != null && dog() == null }
             assertTrue("Docked before ten seconds", SystemClock.uptimeMillis() - start >= 9600L)
             assertTrue("Hidden body still intercepts touches", requireNotNull(peekBox()).width() < original.width())
+            val density = context.resources.displayMetrics.density
+            val headWidth = requireNotNull(peekBox()).width()
+            val originalSide = (original.width() * .51f).coerceIn(54 * density, 90 * density)
+            assertTrue("The smaller head needs an accessible target", headWidth + 1 >= 48 * density)
+            if (originalSide * .707f >= 48 * density) {
+                assertEquals(.5f, headWidth * headWidth / (originalSide * originalSide), .02f)
+            }
             capture("edge-peek")
             jumpOut()
             assertTrue(foregroundActivity()?.contains("dialer", true) == true)
