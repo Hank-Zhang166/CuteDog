@@ -8,6 +8,7 @@ internal data class StridePose(
     val dx: Float = 0f, val dy: Float = 0f, val roll: Float = 0f,
     val nod: Float = 0f, val lean: Float = 0f, val lift: Float = 0f,
     val ear: Float = 0f, val wag: Float = 0f, val shadow: Float = 0f, val air: Float = 0f,
+    val frontFold: Float = 0f, val hindFold: Float = 0f,
 )
 
 /** The phase clock and contacts come from review2/gait/locomotion.py. No independent timer. */
@@ -126,20 +127,23 @@ internal object StrideMotion {
     }
 
     private fun jump(f: Float, takeoff: Float, contact: Float, end: Float, height: Float): StridePose {
-        val gather = pulse(f, 0f, takeoff * .54f, takeoff)
+        val gather = pulse(f, 0f, takeoff * .63f, takeoff)
         val spring = pulse(f, takeoff - 3.4f, takeoff + .5f, takeoff + 5.6f)
         val tuck = pulse(f, takeoff, (takeoff + contact) / 2f, contact)
-        val brace = pulse(f, contact - 4f, contact + 2.8f, end - .7f)
+        val brace = pulse(f, contact - 1.4f, contact + 1.55f, end - 1f)
+        val settle = pulse(f, contact, contact + 3.15f, end)
         val recover = pulse(f, contact + 3f, end - 1.6f, end)
         val flight = arc(f, takeoff, contact)
-        return StridePose(dx = 4f * gather - 4.2f * spring - 4f * brace + 1.7f * recover,
-            dy = 5f * gather - 1.7f * spring + 4.5f * brace - 2f * recover,
-            roll = .027f * gather + .029f * spring - .03f * brace,
-            nod = -.059f * gather + .071f * spring - .018f * tuck + .046f * brace - .025f * recover,
-            lean = -4.4f * spring - 3.1f * brace, lift = 1.7f * gather + 1.4f * tuck + 1.8f * brace,
-            ear = -3.5f * gather + 6.3f * spring + 2f * tuck - 4.7f * brace + 3f * recover,
-            wag = -.109f * gather + .08f * tuck - .082f * brace + .049f * recover,
-            shadow = flight, air = height * flight)
+        val foreReach = pulse(f, takeoff - 1f, takeoff + 3.3f, contact - .7f)
+        val hindReach = pulse(f, takeoff + .6f, takeoff + 7.1f, contact + .7f)
+        return StridePose(dx = 6.2f * gather - 4.2f * spring - 5f * brace + 2.4f * recover,
+            dy = 9f * gather - 1.7f * spring + 7.6f * brace + 3.3f * settle - 3.8f * recover,
+            roll = .039f * gather + .029f * spring - .052f * brace + .029f * settle,
+            nod = -.079f * gather + .08f * spring - .025f * tuck + .062f * brace - .035f * recover,
+            lean = -4.4f * spring - 3.1f * brace, lift = 2.7f * gather + 1.4f * tuck + 1.8f * brace,
+            ear = -4.8f * gather + 7.2f * spring + 2f * tuck - 5.6f * brace + 4.2f * recover,
+            wag = -.138f * gather + .105f * tuck - .112f * brace + .069f * recover,
+            shadow = flight, air = height * flight, frontFold = foreReach, hindFold = hindReach)
     }
 
     private fun rebound(f: Float): StridePose {

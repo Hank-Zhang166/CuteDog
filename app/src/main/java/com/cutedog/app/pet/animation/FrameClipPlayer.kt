@@ -26,11 +26,29 @@ data class ClipPlaybackFrame(
  * while the exact next frame loads, without advancing time, crossfading incompatible poses, or
  * replacing missing actions with unrelated artwork.
  */
-class FrameClipPlayer(context: Context) : Closeable {
+class FrameClipPlayer(context: Context, forDocking: Boolean = false) : Closeable {
     private data class Loaded(val manifest: ClipManifest, val loader: BitmapFrameLoader,
         val regions: PetTouchRegions, val motion: CoatMotion?)
     @Volatile internal var edgeFace: Bitmap? = null
         private set
+    @Volatile internal var pivotFrames: List<ClipPlaybackFrame> = emptyList()
+        private set
+
+    // A compact selection of the original turn. Decode off the UI thread, only
+    // for the overlay, so changing direction never mirrors a planted dog in place.
+    private fun readPivot(loader: BitmapFrameLoader, manifest: ClipManifest): List<ClipPlaybackFrame> {
+        val paths = manifest.clips["turn"]?.frames ?: return emptyList()
+        return try {
+            listOf(0, 5, 9, 12, 15, 18, 21, 24, 28, 32, 35, 38, 41, 44, 47, 51, 56).map { index ->
+                if (closed || memoryPressure) return emptyList()
+                val original = loader.still(paths[index])
+                val pixels = Bitmap.createScaledBitmap(original, 288, 288, true)
+                if (pixels !== original) original.recycle()
+                ClipPlaybackFrame(pixels, "turn", index, false, null)
+            }
+        } catch (_: Exception) { emptyList() }
+    }
+
     private val loaded = AtomicReference<Loaded?>()
     private val startupError = AtomicReference<String?>()
     private val initWorker = Executors.newSingleThreadExecutor { Thread(it, "CuteDog-clip-manifest").apply { isDaemon = true } }
@@ -96,7 +114,11 @@ class FrameClipPlayer(context: Context) : Closeable {
                 if (closed) loader.close() else {
                     loaded.set(Loaded(manifest, loader, regions, motion))
                     if (closed) loaded.getAndSet(null)?.loader?.close()
-                    else if (active) loader.prefetch(manifest.clips.getValue(manifest.initialClip).frames.take(8))
+                    else {
+                        if (active) loader.prefetch(manifest.clips.getValue(manifest.initialClip).frames.take(8))
+                        if (forDocking) pivotFrames = readPivot(loader, manifest)
+                        if (closed || memoryPressure) pivotFrames = emptyList()
+                    }
                 }
             } catch (error: Exception) {
                 startupError.set("完整角色动画资源尚不可用：${error.message ?: "无法读取清单"}")
@@ -163,6 +185,7 @@ class FrameClipPlayer(context: Context) : Closeable {
 
     fun trimMemory() {
         memoryPressure = true; restoreAfterActiveSeconds = null
+        pivotFrames = emptyList()
         authoredTravelDeltaFraction = 0.0
         loaded.get()?.loader?.trimMemory()
         cadence.reset()
@@ -254,7 +277,7 @@ class FrameClipPlayer(context: Context) : Closeable {
     }
     fun cacheStats(): FrameCacheStats? = loaded.get()?.loader?.stats()
     override fun close() {
-        closed = true; active = false
+        closed = true; active = false; pivotFrames = emptyList()
         authoredTravelDeltaFraction = 0.0
         loaded.getAndSet(null)?.loader?.close()
         initWorker.shutdownNow()

@@ -31,6 +31,12 @@ internal class PointerGaze {
         targetYaw = (u.coerceIn(0f, 1f) - .5f) * .42f
         targetPitch = (v.coerceIn(0f, 1f) - .5f) * .36f
     }
+    /** A small object draws a faster, stronger response than a stroke across the fur. */
+    fun follow(u: Float, v: Float) {
+        if (!u.isFinite() || !v.isFinite()) return
+        targetYaw = (.66f * (u - .24f)).coerceIn(-.32f, .32f)
+        targetPitch = (.81f * (v - .36f)).coerceIn(-.32f, .32f)
+    }
     fun release() { targetYaw = 0f; targetPitch = 0f }
     fun reset() { release(); yaw = 0f; pitch = 0f }
 
@@ -78,26 +84,32 @@ internal class PointerGaze {
         }
     }
 
+    /** Same piecewise affine triangles used by Canvas.drawBitmapMesh. */
+    fun screenAt(x: Float, y: Float, axis: Int, points: FloatArray = vertices): Float {
+        val gx = x.coerceIn(0f, 512f) * divisions / 512f
+        val gy = y.coerceIn(0f, 512f) * divisions / 512f
+        val col = gx.toInt().coerceAtMost(divisions - 1)
+        val row = gy.toInt().coerceAtMost(divisions - 1)
+        val tl = 2 * (row * stride + col) + axis
+        val tr = tl + 2
+        val bl = tl + 2 * stride
+        val br = bl + 2
+        val a = gx - col; val b = gy - row
+        return if (a + b <= 1f) points[tl] * (1f-a-b) + points[tr] * a + points[bl] * b
+        else points[br] * (a+b-1f) + points[tr] * (1f-b) + points[bl] * (1f-a)
+    }
+
     /** Invert the mesh last drawn so taps on a turned cheek still use its source pixels. */
-    fun sourceAt(x: Float, y: Float, left: Float, top: Float, side: Float): Pair<Float, Float> {
+    fun sourceAt(x: Float, y: Float, left: Float, top: Float, side: Float,
+                 points: FloatArray = vertices): Pair<Float, Float> {
         var u = (x - left) / side
         var v = (y - top) / side
-        repeat(5) {
-            val gx = u.coerceIn(0f, 1f) * divisions
-            val gy = v.coerceIn(0f, 1f) * divisions
-            val col = gx.toInt().coerceAtMost(divisions - 1)
-            val row = gy.toInt().coerceAtMost(divisions - 1)
-            val tl = 2 * (row * stride + col)
-            val tr = tl + 2
-            val bl = tl + 2 * stride
-            val br = bl + 2
-            fun projected(axis: Int): Float {
-                val a = gx - col; val b = gy - row
-                return if (a + b <= 1f) vertices[tl + axis] * (1f-a-b) + vertices[tr + axis] * a + vertices[bl + axis] * b
-                else vertices[br + axis] * (a+b-1f) + vertices[tr + axis] * (1f-b) + vertices[bl + axis] * (1f-a)
-            }
-            u += (x - projected(0)) / side
-            v += (y - projected(1)) / side
+        repeat(10) {
+            val sx = screenAt(u * 512f, v * 512f, 0, points)
+            val sy = screenAt(u * 512f, v * 512f, 1, points)
+            if (abs(x - sx) + abs(y - sy) < .01f) return u to v
+            u += (x - sx) / side
+            v += (y - sy) / side
         }
         return u to v
     }

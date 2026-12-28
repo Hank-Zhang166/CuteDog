@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,23 +33,30 @@ internal fun TripPhotos(
     store: TripStore, tokens: List<String>, busy: Boolean = false, remove: ((String) -> Unit)? = null
 ) {
     var viewing by rememberSaveable { mutableStateOf<String?>(null) }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-        itemsIndexed(tokens, key = { _, token -> token }) { i, token ->
-            val label = "截图 ${i + 1}"
-            Box(Modifier.size(120.dp, 86.dp).clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .clickable(enabled = !busy, onClickLabel = "查看$label") { viewing = token }
-                .semantics { contentDescription = label }) {
-                Strip(store, token, 0, true, Modifier.fillMaxSize())
-                if (remove != null) IconButton(
-                    onClick = { remove(token) }, enabled = !busy,
-                    modifier = Modifier.align(Alignment.TopEnd).semantics { contentDescription = "移除$label" }
-                ) {
-                    Box(Modifier.size(27.dp).background(Color.Black.copy(alpha = .66f), CircleShape),
-                        contentAlignment = Alignment.Center) {
-                        MemoGlyph(MemoIcon.CLOSE, 16.dp, Color.White)
+    // Consistent three-column thumbnails even when a stop has just one photo.
+    Column(Modifier.fillMaxWidth().testTag("trip_photos"), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        for ((row, photos) in tokens.chunked(TRIP_PHOTO_COLUMNS).withIndex()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                for ((column, token) in photos.withIndex()) key(token) {
+                    val label = "截图 ${row * TRIP_PHOTO_COLUMNS + column + 1}"
+                    Box(Modifier.weight(1f).heightIn(min = 64.dp).aspectRatio(1.3f)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .clickable(enabled = !busy, onClickLabel = "查看$label") { viewing = token }
+                        .semantics { contentDescription = label }) {
+                        Strip(store, token, 0, true, Modifier.fillMaxSize())
+                        if (remove != null) IconButton(
+                            onClick = { remove(token) }, enabled = !busy,
+                            modifier = Modifier.align(Alignment.TopEnd).semantics { contentDescription = "移除$label" }
+                        ) {
+                            Box(Modifier.size(27.dp).background(Color.Black.copy(alpha = .66f), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                MemoGlyph(MemoIcon.CLOSE, 16.dp, Color.White)
+                            }
+                        }
                     }
                 }
+                repeat(TRIP_PHOTO_COLUMNS - photos.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

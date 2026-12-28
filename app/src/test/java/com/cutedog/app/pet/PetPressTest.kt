@@ -10,9 +10,9 @@ class PetPressTest {
         val p = press()
         p.sample(23f, 42f, 349)
         assertTrue(p.isTap(349))
-        p.sample(25f, 42f, 350)
+        p.sample(32f, 42f, 350)
         assertTrue(p.dragging)
-        assertEquals(5f, p.dx, 0f)
+        assertEquals(12f, p.dx, 0f)
         p.sample(120f, 220f, 360)
         p.sample(157f, 261f, 366)
         assertEquals(137f, p.dx, 0f)
@@ -43,12 +43,26 @@ class PetPressTest {
         assertFalse(locked.isTap(610))
     }
 
-    @Test fun newDefaultRespectsCustomizedValues() {
-        assertEquals(250, PetPress.holdTime(null, 450))
-        assertEquals(350, PetPress.holdTime(null, 350))
-        assertEquals(450, PetPress.holdTime(450, 450))
-        assertEquals(150, PetPress.holdTime(70, 450))
-        assertEquals(900, PetPress.holdTime(1000, 450))
+    @Test fun heldContactCanOnlyBecomeOneOfDragStrokeOrSpeech() {
+        assertEquals(200, PetPress.DRAG_MS)
+        val head = PetPress(0f, 0f, 20, PetPress.DRAG_MS, 12, false, true)
+        head.sample(4f, 0f, 219)
+        assertFalse(head.dragging)
+        head.sample(14f, 2f, 220)
+        assertTrue(head.dragging)
+        head.sample(0f, 0f, 500)
+        assertFalse(head.claimVoice(520))
+        val spoken = press()
+        spoken.sample(23f, 40f, 585)
+        assertFalse(spoken.claimVoice(599))
+        assertTrue(spoken.claimVoice(600))
+        assertFalse(spoken.claimVoice(620))
+        spoken.sample(150f, 200f, 650)
+        assertFalse(spoken.dragging || spoken.stroking || spoken.isTap(650))
+        assertTrue(press(locked = true).claimVoice(600))
+        val stroked = press()
+        stroked.sample(50f, 140f, 180)
+        assertFalse(stroked.claimVoice(600))
     }
 
     @Test fun followsEdgesWithoutTunnellingThroughAvoidanceZone() {

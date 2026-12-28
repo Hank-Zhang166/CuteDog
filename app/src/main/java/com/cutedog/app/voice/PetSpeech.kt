@@ -199,7 +199,7 @@ class PetSpeech(context: Context, private val onStatus: (String) -> Unit = {}) :
     private fun ensureEngine(quiet: Boolean) {
         if (engine != 0L) return
         check(Process.is64Bit()) { "本机小奶音需要 64 位 Android。语音听写和文字聊天仍可使用。" }
-        check(QwenVoicePack.ready(app)) { "安装包里的小奶音资源不可用，请重新安装完整的 CuteDog。" }
+        check(QwenVoicePack.ready(app)) { "安装包里的小奶音资源不可用，请重新安装完整的桌宠小助手。" }
         if (!quiet) status("正在本机载入 A 声线…")
         engine = QwenNative.open(app.assets, QwenVoicePack.TALKER.toByteArray(), QwenVoicePack.CODEC.toByteArray())
         check(engine != 0L) { "未能载入内置小奶音，请释放一些运行内存后重试。" }

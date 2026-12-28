@@ -12,10 +12,8 @@ import android.os.*
 import android.provider.Settings
 import android.view.*
 import com.cutedog.app.MainActivity
-import com.cutedog.app.PetChatActivity
+import com.cutedog.app.voice.OverlayVoiceController
 import com.cutedog.app.pet.PetPress.Drag
-import com.cutedog.app.pet.animation.AuthoredStepApproval
-import com.cutedog.app.pet.animation.OverlayTravelPolicy
 import com.cutedog.app.reminder.DogReminder
 import com.cutedog.app.reminder.completeFromDog
 import com.cutedog.app.reminder.dogReminders
@@ -38,14 +36,8 @@ class OverlayService : Service() {
     private var menuOutsideTouch: View? = null
     private var microphoneReady = false
     private val menuOpen get() = menu != null
-    private var menuMovementUntil = 0L
-    private val menuAllowsTravel get() = !menuOpen || SystemClock.uptimeMillis() < menuMovementUntil
     private var bubble: PetBubbleView? = null
     private var bubbleTimeout: Runnable? = null
-    private var bubbleWindow: WindowManager.LayoutParams? = null
-    private var bubbleTailEdge = PetBubbleView.TailEdge.BOTTOM
-    private val stepApproval = AuthoredStepApproval()
-    private var snapTask: Runnable? = null
     private var screenWidth = 0
     private var screenHeight = 0
     private var insetTop = 0
@@ -53,22 +45,23 @@ class OverlayService : Service() {
     private var insetLeft = 0
     private var insetRight = 0
     private var legacyInsets: List<Int>? = null
-    private var seenPosition = .5f
     private var dragging = false
     private var dragOrigin = PetSpace.Point(0f, 0f)
     private var spaceArea = PetSpace.Box(0f, 0f, 1f, 1f)
     private var obstacles = emptyList<PetSpace.Box>()
-    private var route = mutableListOf<PetSpace.Point>()
     private var position = PetSpace.Point(0f, 0f)
     private var spaceAvailable = true
-    private var lastMotion = 0L
     private val overlayPermissionListener = AppOpsManager.OnOpChangedListener { op, packageName ->
         if (packageName == this.packageName) main.post {
             if (op == AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW && !Settings.canDrawOverlays(this)) stopSelf()
         }
     }
     private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key != "x" && key != "y") main.post { configure(); if (attached) safelyUpdate() }
+        when (key) {
+            "x", "y" -> Unit
+            PetSettings.AUTO_PEEK -> main.post { armIdle() }
+            else -> main.post { configure(); if (attached) safelyUpdate() }
+        }
     }
     private val events = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -81,176 +74,98 @@ class OverlayService : Service() {
             }
         }
     }
-    private val motion = object : Runnable {
-        override fun run() {
-            if (attached && !hidden && menuAllowsTravel && (bubble == null || pet.usesAuthoredFrames) && snapTask == null && !tucking && !returning && pet.isShown && !dragging && !prefs.locked && !prefs.reducedMotion) {
-                val now = SystemClock.uptimeMillis()
-                val dt = if (lastMotion == 0L) .05f else ((now - lastMotion) / 1000f).coerceAtMost(.1f)
-                lastMotion = now
-                if (pet.usesAuthoredFrames) moveAuthoredFrames() else moveLegacyPreview(dt)
-            } else {
-                stepApproval.clear()
-                pet.setAuthoredTravelAllowed(false)
-                lastMotion = 0
-            }
-            seenPosition = pet.behavior.position
-            if (attached && !hidden && pet.isShown && getSystemService(PowerManager::class.java).isInteractive)
-                main.postDelayed(this, if (prefs.locked || prefs.reducedMotion) 1000
-                    else if ((pet.usesAuthoredFrames && (pet.authoredTravelRequested || pet.authoredTravelInProgress)) || pet.locomotionSpeed > .001f) 50 else 250)
-        }
+    private var play: PetPlayWindow? = null
+    private fun stopPlay() { play?.close(); play = null }
+
+    private var voiceBadge: VoiceBadge? = null
+    private var directTurn = false
+    private var voiceController: OverlayVoiceController? = null
+    private val submitAtLimit = Runnable { talkToDog(HoldToTalk.Action.SUBMIT) }
+
+    private fun removeBadge() {
+        main.removeCallbacks(submitAtLimit)
+        voiceBadge?.let { runCatching { wm.removeViewImmediate(it) } }
+        voiceBadge = null
     }
 
-    /** The current authored contract measures horizontal motion only, never a guessed 2-D speed. */
-    private fun moveAuthoredFrames() {
-        if (!spaceAvailable) {
-            route.clear(); pet.setAuthoredTravelAllowed(false); return
-        }
-        if (pet.authoredGestureTravel && bubble == null) {
-            // One-shot gestures have a signed, measured path. Entry and step approvals
-            // below still check its full stopping envelope and actual window obstacles.
-            route.clear()
-            pet.setAuthoredTravelAllowed(true)
-            return
-        }
-        if (bubble != null) {
-            route.clear()
-            // Keep a reminder's wave/interaction route. Only a roaming target needs a stop request.
-            if (OverlayTravelPolicy.shouldStop(true, pet.authoredTravelRequested)) pet.stopAuthoredTravel()
-            pet.setAuthoredTravelAllowed(pet.authoredTravelInProgress)
-            return
-        }
-        if (!pet.authoredTravelRequested) {
-            // An interaction/stop request must not erase the old heading's measured deceleration.
-            pet.setAuthoredTravelAllowed(pet.authoredTravelInProgress)
-            if (!pet.authoredTravelInProgress) route.clear()
-            return
-        }
-        if (route.isEmpty()) {
-            // Independent horizontal candidates preserve the measured projected foot displacement.
-            // A future authored projectedTravelVector contract is required for sloped/vertical paths.
-            repeat(16) {
-                if (route.isEmpty()) {
-                    val candidate = PetSpace.Point(kotlin.random.Random.nextFloat() * (spaceArea.right - spaceArea.left) + spaceArea.left, position.y)
-                    val continuingHeading = if (pet.authoredTravelInProgress) pet.authoredActualHeading else 0
-                    val candidateHeading = if (candidate.x > position.x) 1 else -1
-                    if (pet.canPlanAuthoredHeading(candidateHeading) &&
-                        (continuingHeading == 0 || (candidate.x - position.x) * continuingHeading > 0f) &&
-                        abs(candidate.x - position.x) > params.width * .6f && PetSpace.valid(candidate, spaceArea, obstacles) &&
-                        PetSpace.clearSegment(position, candidate, obstacles)) route.add(candidate)
+    private fun stopDirectVoice() {
+        removeBadge()
+        voiceController?.cancel()
+        directTurn = false
+    }
+
+    private fun talkToDog(action: HoldToTalk.Action) {
+        when (action) {
+            HoldToTalk.Action.START -> {
+                if (!available || dragging || tucking || menuOpen || bubble != null) return
+                stopDirectVoice()
+                val controller = voiceController ?: OverlayVoiceController(this,
+                    onStatus = { status ->
+                        // Do not echo a transcript or a private reply on top of other apps.
+                        if (status.startsWith("请在桌宠") || status.startsWith("没听清") ||
+                            status.startsWith("麦克风") || status.startsWith("暂时打不开") ||
+                            status.startsWith("豆包语音") || status.startsWith("连接豆包"))
+                            android.widget.Toast.makeText(this, status, android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    voiceReady = { microphoneReady }, onTurnEnd = {
+                        removeBadge()
+                        directTurn = false
+                        armIdle()
+                    }).also { voiceController = it }
+                if (!controller.start()) return
+                directTurn = true
+                main.removeCallbacks(parkOnIdle)
+                val source = peek ?: pet
+                val origin = IntArray(2).also(source::getLocationOnScreen)
+                val size = (48 * resources.displayMetrics.density).roundToInt()
+                val left = (origin[0] + (source.width - size) / 2)
+                    .coerceIn(insetLeft, max(insetLeft, screenWidth - insetRight - size))
+                val above = origin[1] - size + if (peek == null) source.height / 9 else 0
+                val top = if (above >= insetTop) above else min(screenHeight - insetBottom - size, origin[1] + source.height)
+                val badge = VoiceBadge(this, prefs.reducedMotion || prefs.lowPower)
+                val layout = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply {
+                    setTitle("CuteDog voice recording")
+                    gravity = Gravity.TOP or Gravity.LEFT
+                    x = left
+                    y = top
+                    if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
+                }
+                try {
+                    wm.addView(badge, layout)
+                    voiceBadge = badge
+                    main.postDelayed(submitAtLimit, 30_000L)
+                    if (prefs.haptics) source.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                } catch (_: RuntimeException) {
+                    // Never record invisibly when the indicator could not be attached.
+                    stopDirectVoice()
+                    armIdle()
                 }
             }
-        }
-        val target = route.firstOrNull()
-        if (target == null || abs(target.y - position.y) > .01f) {
-            route.clear(); pet.stopAuthoredTravel(); pet.setAuthoredTravelAllowed(pet.authoredTravelInProgress); return
-        }
-        val remaining = target.x - position.x
-        if (abs(remaining) < .5f) {
-            route.clear(); pet.stopAuthoredTravel(); pet.setAuthoredTravelAllowed(pet.authoredTravelInProgress); return
-        }
-        val heading = if (remaining > 0) 1 else -1
-        val actualHeading = pet.authoredActualHeading
-        val stopping = pet.authoredStoppingDistancePixels
-        if (pet.authoredTravelInProgress && stopping != null &&
-            ((actualHeading == heading && abs(remaining) <= stopping + pet.authoredPlanningMarginPixels) ||
-                (pet.authoredDesiredHeading == actualHeading && remaining * actualHeading < 0f))) {
-            pet.stopAuthoredTravel()
-            pet.setAuthoredTravelAllowed(true)
-            return
-        }
-        if (!pet.requestAuthoredHeading(heading)) {
-            route.clear()
-            if (pet.authoredTravelRequested) pet.stopAuthoredTravel()
-            pet.setAuthoredTravelAllowed(pet.authoredTravelInProgress)
-            return
-        }
-        pet.setAuthoredTravelAllowed(true)
-    }
-
-    /** Checks common window/permission state. A bubble itself does not invalidate a committed step. */
-    private fun authoredMovementHostReady(): Boolean = attached && !hidden && snapTask == null && !tucking && !returning && pet.isShown &&
-        !dragging && menuAllowsTravel && !prefs.locked && !prefs.reducedMotion && spaceAvailable
-
-    private fun authoredSpaceClear(pixels: Float): Boolean {
-        if (!pixels.isFinite()) return false
-        val next = PetSpace.Point(position.x + pixels, position.y)
-        return PetSpace.valid(next, spaceArea, obstacles) && PetSpace.clearSegment(position, next, obstacles)
-    }
-
-    /** Whole-route geometry check: deliberately cannot issue a real-step approval. */
-    private fun allowAuthoredEntry(pixels: Float): Boolean =
-        OverlayTravelPolicy.mayReserve(authoredMovementHostReady(), bubble != null,
-            pet.authoredTravelInProgress, pet.authoredTravelRequested) && authoredSpaceClear(pixels)
-
-    private fun allowAuthoredStep(pixels: Float, sequence: Long): Boolean = stepApproval.approve(sequence, pixels,
-        SystemClock.uptimeMillis(), OverlayTravelPolicy.mayAdvance(authoredMovementHostReady(), bubble != null,
-            pet.authoredTravelInProgress) && authoredSpaceClear(pixels))
-
-    private fun consumeAuthoredMovement(heading: Int, sequence: Long) {
-        // The stop's last positive interval may already have committed stand. Use the approval
-        // from that exact frame, not the new clip's travelInProgress value, to consume it once.
-        val submittedPixels = pet.consumeAuthoredTravelPixels(heading)
-        val allowed = stepApproval.consume(sequence, submittedPixels, SystemClock.uptimeMillis(),
-            authoredMovementHostReady(), authoredSpaceClear(submittedPixels))
-        if (!allowed || submittedPixels * heading <= 0f) {
-            route.clear(); pet.setAuthoredTravelAllowed(false); return
-        }
-        position = PetSpace.Point(position.x + submittedPixels, position.y)
-        params.x = (position.x - params.width / 2f).toInt()
-        pet.movementDirection = heading.toFloat()
-        safelyUpdate()
-        updateBubbleTail()
-    }
-
-    private fun updateBubbleTail() {
-        val view = bubble ?: return
-        val window = bubbleWindow ?: return
-        val horizontal = bubbleTailEdge == PetBubbleView.TailEdge.TOP || bubbleTailEdge == PetBubbleView.TailEdge.BOTTOM
-        val target = if (horizontal) params.x + params.width / 2f - window.x else params.y + params.height / 2f - window.y
-        view.setTail(bubbleTailEdge, target)
-    }
-
-    private fun moveLegacyPreview(dt: Float) {
-        val speed = pet.locomotionSpeed * screenWidth
-        if (route.isEmpty() && speed > 2 && spaceAvailable) {
-            repeat(16) {
-                if (route.isEmpty()) {
-                    val candidate = PetSpace.Point(kotlin.random.Random.nextFloat() * (spaceArea.right - spaceArea.left) + spaceArea.left,
-                        kotlin.random.Random.nextFloat() * (spaceArea.bottom - spaceArea.top) + spaceArea.top)
-                    if (PetSpace.valid(candidate, spaceArea, obstacles) && candidate.distance(position) > params.width * .6f)
-                        route = PetSpace.route(position, candidate, spaceArea, obstacles).toMutableList()
-                }
+            HoldToTalk.Action.SUBMIT -> if (voiceBadge != null) {
+                removeBadge()
+                voiceController?.submit()
             }
-        }
-        route.firstOrNull()?.let { target ->
-            val distance = target.distance(position)
-            if (distance < 1f) route.removeAt(0)
-            else {
-                val travel = min(distance, speed * dt)
-                val next = PetSpace.Point(position.x + (target.x - position.x) / distance * travel, position.y + (target.y - position.y) / distance * travel)
-                if (PetSpace.valid(next, spaceArea, obstacles) && PetSpace.clearSegment(position, next, obstacles)) {
-                    pet.movementDirection = if (next.x >= position.x) 1f else -1f
-                    position = next; params.x = (position.x - params.width / 2f).toInt(); params.y = (position.y - params.height / 2f).toInt()
-                    pet.spatialDepth = .88f + .2f * (position.y / screenHeight)
-                    safelyUpdate()
-                } else route.clear()
+            HoldToTalk.Action.CANCEL -> {
+                stopDirectVoice()
+                armIdle()
             }
         }
     }
+
     override fun onCreate() {
         super.onCreate()
         prefs = PetSettings(this); wm = getSystemService(WindowManager::class.java)
         pet = PetView(this)
         pet.onLiftChanged = ::lift
         pet.onPetTouch = {
-            if (returning) restoreBody()
+            if (returning || tucking) restoreBody()
             armIdle()
         }
         pet.onInteractionMenu = ::showInteractionMenu
         androidx.core.view.ViewCompat.addAccessibilityAction(pet, "打开互动菜单") { _, _ -> showInteractionMenu() }
-        pet.onAuthoredFrameCommitted = ::consumeAuthoredMovement
-        pet.onAuthoredStepAllowed = ::allowAuthoredStep
-        pet.onAuthoredEntryAllowed = ::allowAuthoredEntry
+        pet.talk.listener = ::talkToDog
         pet.setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT < 30) {
                 val cutout = if (Build.VERSION.SDK_INT >= 28) insets.displayCutout?.let {
@@ -305,15 +220,12 @@ class OverlayService : Service() {
         if (phase == Drag.PRESS) {
             resetPush()
             armIdle()
-            cancelSnap()
             dragOrigin = position
             return
         }
         if (phase != Drag.CANCEL && attached && spaceAvailable && !prefs.locked) {
             if (!dragging) {
                 dragging = true
-                stepApproval.clear()
-                route.clear()
                 pet.setAuthoredTravelAllowed(false)
                 dismissBubble()
             }
@@ -341,13 +253,9 @@ class OverlayService : Service() {
         if (!dragging) return
         dragging = false
         val reminder = dogReminders.display.value
-        if (phase == Drag.DROP && reminder == null && !prefs.locked && position != dragOrigin) {
-            snapToEdge()
-        } else {
-            updateDepth(depthAtPosition())
-            savePosition()
-            if (reminder != null && attached && pet.isShown) updateReminder(reminder)
-        }
+        updateDepth(depthAtPosition())
+        savePosition()
+        if (reminder != null && attached && pet.isShown) updateReminder(reminder)
     }
 
     private fun depthAtPosition() = .88f + .2f * (position.y / max(1, screenHeight))
@@ -359,13 +267,13 @@ class OverlayService : Service() {
     }
 
     private fun configure(resetPosition: Boolean = false) {
+        stopDirectVoice()
         resetPush()
         leaveEdge()
         if (returning || pet.extraLiftPx > 0) restoreBody()
         pet.cancelContact()
         dismissInteractionMenu()
         pet.setAuthoredTravelAllowed(false)
-        cancelSnap()
         dismissBubble()
         val xFraction = if (attached && !resetPosition) params.x.toFloat() / max(1, screenWidth - params.width) else prefs.xFraction
         val yFraction = if (attached && !resetPosition) (params.y - insetTop).toFloat() / max(1, screenHeight - insetTop - insetBottom - params.height) else prefs.yFraction
@@ -400,7 +308,6 @@ class OverlayService : Service() {
         spaceAvailable = free != null
         free?.let { position = it; params.x = (it.x - half).toInt(); params.y = (it.y - half).toInt() }
         updateDepth(depthAtPosition())
-        route.clear()
         if (!spaceAvailable) {
             android.widget.Toast.makeText(this, "活动区没有足够空间，请扩大活动区、缩小桌宠或调整禁区。", android.widget.Toast.LENGTH_LONG).show()
         }
@@ -409,21 +316,22 @@ class OverlayService : Service() {
     }
     private val push = EdgePush()
     private var peek: PeekHeadView? = null
+    private var leapTick: Runnable? = null
     private var tucking = false
     private var returning = false
     private val available get() = attached && !hidden && spaceAvailable &&
         getSystemService(PowerManager::class.java).isInteractive && !getSystemService(KeyguardManager::class.java).isKeyguardLocked
-    private val canRest get() = available && peek == null && !tucking && !menuOpen &&
+    private val canRest get() = available && peek == null && !tucking && !menuOpen && !directTurn &&
         !PetInteractionMenu.chatVisible.value && bubble == null && dogReminders.display.value == null
 
     private val parkOnIdle = Runnable {
-        if (canRest && !dragging && !pet.isBeingTouched) {
+        if (prefs.autoPeek && canRest && !dragging && !pet.isBeingTouched) {
             Rim.closest(position, spaceArea, obstacles)?.let { tuck(it) }
         } else armIdle()
     }
     private fun armIdle() {
         main.removeCallbacks(parkOnIdle)
-        if (canRest) main.postDelayed(parkOnIdle, EdgePush.IDLE_MS)
+        if (prefs.autoPeek && canRest) main.postDelayed(parkOnIdle, EdgePush.IDLE_MS)
     }
     private val commitPush = Runnable {
         if (dragging && canRest) push.ready(SystemClock.uptimeMillis())?.let { tuck(it) }
@@ -435,7 +343,7 @@ class OverlayService : Service() {
 
     // The service owns the location on the ground. A jump never changes that saved position.
     private fun lift(height: Float) {
-        if (!attached || !pet.isShown || dragging || returning || tucking || peek != null || snapTask != null) return
+        if (!attached || !pet.isShown || dragging || returning || tucking || peek != null) return
         val peak = position.copy(y = max(spaceArea.top, position.y - height))
         val clear = PetSpace.valid(peak, spaceArea, obstacles) && PetSpace.clearSegment(position, peak, obstacles)
         val top = ((if (clear && !prefs.reducedMotion) peak.y else position.y) - params.height / 2f).roundToInt()
@@ -446,6 +354,10 @@ class OverlayService : Service() {
     }
 
     private fun restoreBody() {
+        leapTick?.let(pet::removeCallbacks)
+        leapTick = null
+        pet.rotation = 0f
+        pet.pivotPose = null
         tucking = false
         returning = false
         pet.animate().setUpdateListener(null).cancel()
@@ -465,7 +377,11 @@ class OverlayService : Service() {
         if (returning) restoreBody()
         if (!tucking && peek == null) return
         val rim = peek?.rim
+        dragging = false
+        pullingOut = false
         peek?.let { view ->
+            view.drag = null
+            view.animate().cancel()
             view.isClickable = false
             runCatching { wm.removeViewImmediate(view) }
         }
@@ -474,24 +390,25 @@ class OverlayService : Service() {
         if (available) {
             pet.visibility = View.VISIBLE
             pet.resume()
-            main.removeCallbacks(motion)
-            main.post(motion)
             if (jump && !prefs.reducedMotion && rim != null) {
                 val edge = rim.anchor(position, spaceArea)
                 returning = true
-                pet.scaleX = .56f
-                pet.scaleY = .56f
-                pet.translationX = rim.x * params.width * .25f
-                pet.translationY = rim.y * params.height * .25f
+                pet.translationX = rim.x * params.width * .88f
+                pet.translationY = rim.y * params.height * .88f
                 fun glide(t: Float) {
                     params.x = (edge.x + (position.x - edge.x) * t - params.width / 2f).roundToInt()
-                    params.y = (edge.y + (position.y - edge.y) * t - params.height / 2f).roundToInt()
+                    val floor = edge.y + (position.y - edge.y) * t
+                    val arc = params.height * .19f * 4f * t * (1f - t)
+                    val peak = PetSpace.Point(params.x + params.width / 2f, max(spaceArea.top, floor - arc))
+                    val y = if (PetSpace.valid(peak, spaceArea, obstacles) && PetSpace.clearSegment(edge, peak, obstacles))
+                        peak.y else floor
+                    params.y = (y - params.height / 2f).roundToInt()
                     safelyUpdate()
                 }
                 glide(0f)
-                pet.interact("jump")
+                pet.prepareLeap()
                 pet.animate().translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
-                    .setDuration(215).setInterpolator(android.view.animation.DecelerateInterpolator())
+                    .setDuration(330).setInterpolator(android.view.animation.DecelerateInterpolator())
                     .setUpdateListener { if (returning) glide(it.animatedFraction) }
                     .withEndAction {
                         returning = false
@@ -503,14 +420,55 @@ class OverlayService : Service() {
         }
     }
 
+    private var headOrigin = PetSpace.Point(0f, 0f)
+    private var pullingOut = false
+
+    private fun moveHead(view: PeekHeadView, win: WindowManager.LayoutParams, phase: Drag, dx: Float, dy: Float) {
+        if (peek !== view || !available || prefs.locked) return
+        val rim = view.rim
+        if (phase == Drag.PRESS) {
+            headOrigin = rim.anchor(position, spaceArea)
+            pullingOut = false
+            return
+        }
+        if (phase == Drag.CANCEL && !dragging) return
+        if (phase != Drag.CANCEL) {
+            val previous = if (dragging) position else headOrigin
+            dragging = true
+            val inward = -(dx * rim.x + dy * rim.y)
+            val offset = (params.width - win.width) / 2f
+            if (!pullingOut && inward > 26f * resources.displayMetrics.density) {
+                // Keep the original window alive to retain the Android pointer stream.
+                pullingOut = true
+                view.alpha = 0f
+                pet.visibility = View.VISIBLE
+                pet.resume()
+            }
+            val target = if (pullingOut) PetSpace.Point(headOrigin.x + dx + offset * rim.x, headOrigin.y + dy + offset * rim.y)
+                else rim.anchor(PetSpace.Point(headOrigin.x + dx, headOrigin.y + dy), spaceArea)
+            position = PetSpace.dragTo(previous, target, spaceArea, obstacles)
+            params.x = (position.x - params.width / 2f).roundToInt()
+            params.y = (position.y - params.height / 2f).roundToInt()
+            if (pullingOut) safelyUpdate() else {
+                win.x = (position.x - win.width / 2f + rim.x * offset).roundToInt()
+                win.y = (position.y - win.height / 2f + rim.y * offset).roundToInt()
+                try { wm.updateViewLayout(view, win) } catch (_: RuntimeException) { leaveEdge(); return }
+            }
+        }
+        if (phase == Drag.DROP || phase == Drag.CANCEL) {
+            dragging = false
+            savePosition()
+            updateDepth(depthAtPosition())
+            if (pullingOut) leaveEdge()
+            dogReminders.display.value?.let(::updateReminder)
+        }
+    }
+
     private fun tuck(rim: Rim) {
         if (!canRest) return
         val image = pet.edgeFace ?: return armIdle()
         main.removeCallbacks(parkOnIdle)
         resetPush()
-        cancelSnap()
-        stepApproval.clear()
-        route.clear()
         pet.setAuthoredTravelAllowed(false)
         if (dragging) {
             dragging = false
@@ -524,6 +482,7 @@ class OverlayService : Service() {
         val win = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             params.flags, PixelFormat.TRANSLUCENT).apply {
             setTitle("CuteDog edge peek")
+            if (Build.VERSION.SDK_INT >= 34) setCanPlayMoveAnimation(false)
             gravity = Gravity.TOP or Gravity.LEFT
             alpha = params.alpha
             x = (anchor.x - size / 2f + rim.x * (params.width - size) / 2f).roundToInt()
@@ -533,57 +492,110 @@ class OverlayService : Service() {
         fun park() {
             if (!tucking) return
             val view = PeekHeadView(this, image, rim, prefs.name)
+            view.talk.listener = ::talkToDog
+            view.drag = { phase, dx, dy -> moveHead(view, win, phase, dx, dy) }
             view.setOnClickListener { if (peek === view) leaveEdge(jump = true) }
+            if (!prefs.reducedMotion) {
+                view.translationX = rim.x * size.toFloat()
+                view.translationY = rim.y * size.toFloat()
+                view.rotation = rim.x * 8f
+            }
             try {
                 wm.addView(view, win)
             } catch (_: WindowManager.BadTokenException) { leaveEdge(); return }
             catch (_: WindowManager.InvalidDisplayException) { leaveEdge(); return }
             catch (_: SecurityException) { stopSelf(); return }
             peek = view
-            main.removeCallbacks(motion)
             pet.visibility = View.GONE
             pet.pause()
             restoreBody()
             if (!prefs.reducedMotion) {
-                view.scaleX = .76f
-                view.scaleY = .76f
-                view.animate().scaleX(1f).scaleY(1f).setInterpolator(android.view.animation.OvershootInterpolator(1.5f))
-                    .setDuration(210).start()
+                view.animate().translationX(0f).translationY(0f).rotation(0f)
+                    .setStartDelay(65).setDuration(320)
+                    .setInterpolator(android.view.animation.OvershootInterpolator(.87f)).start()
             }
         }
         if (prefs.reducedMotion) { park(); return }
-        // Move the real, bounded window. Keep the saved home position for the return leap.
-        pet.animate().scaleX(.56f).scaleY(.56f).alpha(.1f)
-            .translationX(rim.x * params.width * .27f).translationY(rim.y * params.height * .27f)
-            .setDuration(270).setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
-            .setUpdateListener { animator ->
-                if (!tucking) return@setUpdateListener
-                val t = animator.animatedFraction
-                params.x = (position.x + (anchor.x - position.x) * t - params.width / 2f).roundToInt()
-                params.y = (position.y + (anchor.y - position.y) * t - params.height / 2f).roundToInt()
+        // Follow the player's load-bearing pose before take-off. A slow decoder or an
+        // interrupted sleep transition must still let the user dock the dog promptly.
+        pet.prepareLeap()
+        val started = SystemClock.uptimeMillis()
+        val pivot = if (rim == Rim.RIGHT) pet.pivotFrames else emptyList()
+        var pivotStart = 0L
+        var turned = rim != Rim.RIGHT
+        var airborne = 0L
+        val side = params.width.toFloat()
+        val duration = (295f + 85f * (position.distance(anchor) / side)).coerceAtMost(490f)
+        val flight = object : Runnable {
+            override fun run() {
+                if (!tucking || this !== leapTick) return
+                val now = SystemClock.uptimeMillis()
+                val load = ((now - started) / 155f).coerceIn(0f, 1f)
+                if (airborne == 0L) {
+                    val frame = pet.hopFrame
+                    // Wait for the feet to reach the standing entry pose. The
+                    // hop clock holds there while the shoulders and hips turn.
+                    if (!turned && (frame != null || now - started >= 720)) {
+                        if (pivotStart == 0L) pivotStart = now
+                        val progress = ((now - pivotStart) / 510f).coerceIn(0f, 1f)
+                        if (progress < 1f && pivot.isNotEmpty()) {
+                            pet.translationY = 0f
+                            pet.pivotPose = pivot[(progress * pivot.lastIndex).roundToInt()]
+                            pet.postOnAnimation(this)
+                            return
+                        }
+                        pet.pivotPose = null
+                        pet.scaleX = -1f
+                        turned = true
+                    }
+                    val turnTime = if (pivotStart > 0 && pivot.isNotEmpty()) 510 else 0
+                    if (frame != null && frame >= 6.5f || now - started >= 720 + turnTime) airborne = now
+                    else {
+                        if (frame == null) pet.translationY = side * .026f * load
+                        pet.postOnAnimation(this)
+                        return
+                    }
+                }
+                val t = ((now - airborne) / duration).coerceIn(0f, 1f)
+                val pose = EdgeLeap.pose(position, anchor, rim, side, t)
+                val base = position.copy(x = pose.center.x, y = if (rim.x != 0) anchor.y else
+                    position.y + rim.y * min(position.distance(anchor), (position.distance(anchor) + side * 1.03f) * t))
+                val limited = spaceArea.clamp(pose.center)
+                val center = if (PetSpace.valid(limited, spaceArea, obstacles) &&
+                    PetSpace.clearSegment(position, limited, obstacles)) limited else base
+                params.x = (center.x - side * .5f).roundToInt()
+                params.y = (center.y - side * .5f).roundToInt()
+                // Pass through the viewport crop at full size. Do not fade or miniaturise the dog.
+                pet.translationX = rim.x * pose.slip
+                pet.translationY = rim.y * pose.slip
+                pet.rotation = pose.pitch
                 safelyUpdate()
-            }.withEndAction { park() }.start()
+                if (t < 1f) pet.postOnAnimation(this) else {
+                    leapTick = null
+                    park()
+                }
+            }
+        }
+        leapTick = flight
+        pet.postOnAnimation(flight)
     }
 
     private fun reconcileVisibleState() {
         val visible = available
         dogReminders.setVisible(visible)
-        main.removeCallbacks(motion)
-        lastMotion = 0
         if (!visible) {
+            stopDirectVoice()
             resetPush()
             leaveEdge()
             dismissInteractionMenu()
             pet.visibility = View.GONE
             pet.pause()
-            cancelSnap()
             dismissBubble()
             main.removeCallbacks(parkOnIdle)
         } else if (peek == null && !tucking) {
             val showing = pet.visibility == View.VISIBLE
             pet.visibility = View.VISIBLE
             pet.resume()
-            main.post(motion)
             if (!showing) {
                 if (bubble == null) dogReminders.display.value?.let(::updateReminder)
                 armIdle()
@@ -605,7 +617,7 @@ class OverlayService : Service() {
         fun notification(voice: Boolean) = Notification.Builder(this, CHANNEL)
             .setSmallIcon(com.cutedog.app.R.drawable.ic_notification)
             .setContentTitle("${prefs.name}在身边")
-            .setContentText(if (voice) "桌宠语音已就绪 · 按住麦克风时录音" else "轻抚互动 · 双击选动作 · 点此通知打开应用")
+            .setContentText(if (voice) "长按小狗或麦克风说话 · 松手发送" else "轻抚互动 · 双击选动作 · 点此通知打开应用")
             .setContentIntent(open).setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
             .addAction(Notification.Action.Builder(null, "显示 / 隐藏", toggle).build())
             .addAction(Notification.Action.Builder(null, "结束陪伴", close).build()).build()
@@ -639,38 +651,6 @@ class OverlayService : Service() {
         if (!attached) return
         try { wm.updateViewLayout(pet, params) } catch (_: SecurityException) { stopSelf() } catch (_: IllegalArgumentException) { attached = false; stopSelf() }
     }
-    private fun snapToEdge() {
-        pet.setAuthoredTravelAllowed(false)
-        cancelSnap()
-        val start = params.x
-        val edge = if (position.x < (spaceArea.left + spaceArea.right) / 2) spaceArea.left else spaceArea.right
-        val target = PetSpace.Point(edge, position.y)
-        val reachable = PetSpace.valid(target, spaceArea, obstacles) && PetSpace.clearSegment(position, target, obstacles)
-        val end = if (reachable) (edge - params.width / 2f).roundToInt() else start
-        // Keep the grabbed coat at a fixed scale until release, then restore perspective.
-        val depth = pet.spatialDepth
-        val finalDepth = if (pet.usesAuthoredFrames) depthAtPosition() else depth
-        if (end == start && depth == finalDepth) { savePosition(); return }
-        val began = SystemClock.uptimeMillis()
-        val task = object : Runnable {
-            override fun run() {
-                if (!attached || dragging || hidden || !pet.isShown || !getSystemService(PowerManager::class.java).isInteractive) { snapTask = null; return }
-                val t = ((SystemClock.uptimeMillis() - began) / 200f).coerceIn(0f, 1f)
-                val blend = 1 - (1 - t).pow(3)
-                updateDepth(depth + (finalDepth - depth) * blend)
-                val left = (start + (end - start) * blend).roundToInt()
-                if (left != params.x) {
-                    params.x = left
-                    position = position.copy(x = left + params.width / 2f)
-                    safelyUpdate()
-                }
-                if (t < 1) pet.postOnAnimation(this) else { snapTask = null; savePosition() }
-            }
-        }
-        snapTask = task
-        pet.postOnAnimation(task)
-    }
-    private fun cancelSnap() { snapTask?.let(pet::removeCallbacks); snapTask = null }
     private fun savePosition() {
         prefs.xFraction = params.x.toFloat() / max(1, screenWidth - params.width)
         val ground = if (spaceAvailable) position.y - params.height / 2f else params.y.toFloat()
@@ -680,12 +660,13 @@ class OverlayService : Service() {
         if (!attached || !pet.isShown || bubble != null || dogReminders.display.value != null) return false
         if (menuOpen) return true
         if (PetInteractionMenu.chatVisible.value) return false
+        stopDirectVoice()
         val origin = IntArray(2).also(pet::getLocationOnScreen)
         val dog = Rect(origin[0], origin[1], origin[0] + pet.width, origin[1] + pet.height)
         val viewport = Rect(insetLeft, insetTop, screenWidth - insetRight, screenHeight - insetBottom)
         val themed = ContextThemeWrapper(this, android.R.style.Theme_Material_Light_NoActionBar)
         val panel = PetMenuView(themed, prefs.name, onAction = ::selectMenuAction,
-            voiceReady = { microphoneReady })
+            voiceReady = { microphoneReady }, onMicPress = ::stopPlay)
         val bounds = panel.place(viewport, dog) ?: return false
         val window = WindowManager.LayoutParams(bounds.width(), bounds.height(),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -698,9 +679,6 @@ class OverlayService : Service() {
             y = bounds.top
             if (Build.VERSION.SDK_INT >= 30) setFitInsetsTypes(0)
         }
-        cancelSnap()
-        route.clear()
-        menuMovementUntil = 0L
         pet.setAuthoredTravelAllowed(false)
         // Some Android skins don't send ACTION_OUTSIDE to application overlays.
         // A separate invisible touch target below the panel receives outside taps.
@@ -739,22 +717,17 @@ class OverlayService : Service() {
 
     private fun selectMenuAction(action: String) {
         if (!menuOpen || !pet.isShown || dogReminders.display.value != null) return
-        if (action == PetInteractionMenu.CHAT) {
-            openPanelChat()
-            return
-        }
-        if (action == "trot" || action == "jump") menuMovementUntil = SystemClock.uptimeMillis() + 14_000L
-        pet.interact(action)
-    }
-
-    private fun openPanelChat() {
-        val intent = Intent(this, PetChatActivity::class.java)
-            .putExtra(PetChatActivity.FROM_PET_PANEL, true)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-        runCatching { startActivity(intent) }
+        stopPlay()
+        if (action == "ball" || action == "treat") {
+            val panel = menu ?: return
+            play = PetPlayWindow(this, wm, pet, ::dismissInteractionMenu).also {
+                it.show(action, Rect(insetLeft, insetTop, screenWidth - insetRight, screenHeight - insetBottom), panel)
+            }
+        } else pet.interact(action)
     }
 
     private fun dismissInteractionMenu() {
+        stopPlay()
         val panel = menu
         val outside = menuOutsideTouch
         menu = null
@@ -773,6 +746,7 @@ class OverlayService : Service() {
             if (display == null) armIdle()
             return
         }
+        stopDirectVoice()
         dismissInteractionMenu()
         leaveEdge()
         main.removeCallbacks(parkOnIdle)
@@ -786,13 +760,7 @@ class OverlayService : Service() {
     }
     private fun attachBubble(view: PetBubbleView, display: DogReminder) {
         if (!available) return
-        cancelSnap()
         dismissBubble()
-        route.clear()
-        if (pet.usesAuthoredFrames) {
-            if (OverlayTravelPolicy.shouldStop(true, pet.authoredTravelRequested)) pet.stopAuthoredTravel()
-            pet.setAuthoredTravelAllowed(pet.authoredTravelInProgress)
-        }
         val dp = resources.displayMetrics.density
         val margin = (8 * dp).toInt()
         val safe = android.graphics.Rect(insetLeft + margin, insetTop + margin, screenWidth - insetRight - margin, screenHeight - insetBottom - margin)
@@ -820,7 +788,7 @@ class OverlayService : Service() {
             gravity = Gravity.TOP or Gravity.LEFT; this.x = x; this.y = y
         }
         try {
-            wm.addView(view, window); bubble = view; bubbleWindow = window; bubbleTailEdge = edge
+            wm.addView(view, window); bubble = view
             if (!prefs.reducedMotion) { view.alpha = 0f; view.animate().alpha(1f).setDuration(180).start() }
             val timeout = Runnable { if (bubble === view) dogReminders.timeout(display) }
             bubbleTimeout = timeout
@@ -831,7 +799,6 @@ class OverlayService : Service() {
     }
     private fun dismissBubble(animated: Boolean = false) {
         bubbleTimeout?.let(main::removeCallbacks); bubbleTimeout = null
-        bubbleWindow = null
         val view = bubble ?: return
         view.animate().cancel()
         if (animated && !prefs.reducedMotion && view.isAttachedToWindow)
@@ -841,11 +808,14 @@ class OverlayService : Service() {
     override fun onDestroy() {
         if (activeOverlay === this) activeOverlay = null
         bubbleScope.cancel()
+        stopDirectVoice()
+        voiceController?.close()
+        voiceController = null
         hidden = true
         leaveEdge()
         dogReminders.setVisible(false)
         dismissInteractionMenu()
-        main.removeCallbacksAndMessages(null); stepApproval.clear(); cancelSnap(); dismissBubble(); pet.pause()
+        main.removeCallbacksAndMessages(null); dismissBubble(); pet.pause()
         if (attached) { savePosition(); runCatching { wm.removeView(pet) }; attached = false }
         unregisterReceiver(events)
         getSharedPreferences("pet", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(settingsListener)

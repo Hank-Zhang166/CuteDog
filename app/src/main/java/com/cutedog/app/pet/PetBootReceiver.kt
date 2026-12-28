@@ -18,7 +18,7 @@ class PetBootReceiver : BroadcastReceiver() {
         manager.createNotificationChannel(NotificationChannel("pet_restore", "重启后恢复陪伴", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(context, 210, Intent(context, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         manager.notify(210, Notification.Builder(context, "pet_restore").setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("${PetSettings(context).name}准备好陪你了").setContentText("点击打开 CuteDog，恢复桌宠陪伴")
+            .setContentTitle("${PetSettings(context).name}准备好陪你了").setContentText("点击打开桌宠小助手，恢复桌宠陪伴")
             .setContentIntent(open).setAutoCancel(true).build())
     }
 }

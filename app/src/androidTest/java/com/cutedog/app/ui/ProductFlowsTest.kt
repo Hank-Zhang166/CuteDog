@@ -68,13 +68,21 @@ class ProductFlowsTest {
     }
     @get:Rule val rules: RuleChain = RuleChain.outerRule(isolate).around(compose)
 
-    @Test fun threeTabsExposeTheirRealScreensAndSixHomeTools() {
+    @Test fun threeTabsExposeTheirRealScreensAndSevenHomeTools() {
         compose.onNodeWithTag("nav_0").performClick()
         compose.onNodeWithTag("home_screen").assertIsDisplayed()
         compose.onNodeWithTag("nav_3").assertDoesNotExist()
+        compose.onNodeWithText("一日一暖").assertDoesNotExist()
+        compose.onNodeWithTag("daily_favorite").assertDoesNotExist()
+        compose.onNodeWithTag("home_focus").assertExists()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("私密记录", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() ||
+                compose.onAllNodesWithText("照顾好自己", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("日常").assertDoesNotExist()
         for (section in LifeSection.entries) {
             compose.onNodeWithTag("life_" + section.key).assertIsDisplayed()
+            compose.onNodeWithTag("hint_" + section.key, useUnmergedTree = true).assertIsDisplayed()
         }
         compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminders_screen").assertIsDisplayed()
@@ -82,7 +90,15 @@ class ProductFlowsTest {
         compose.onNodeWithTag("chat_input").assertIsDisplayed()
         compose.onNodeWithTag("nav_2").performClick()
         compose.onNodeWithTag("pet_settings_screen").assertIsDisplayed()
+        compose.onNodeWithTag("pet_regions").assertDoesNotExist()
+        compose.onNodeWithTag("settings_look").performScrollTo().performClick()
         compose.onNodeWithTag("pet_regions").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("settings_back").performClick()
+        compose.onNodeWithTag("pet_regions").assertDoesNotExist()
+        compose.onNodeWithTag("settings_access").performScrollTo().performClick()
+        compose.onNodeWithText("精确闹钟").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("settings_back").performClick()
+        compose.onNodeWithTag("settings_data").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun photoIsReadableAfterTheCameraFileAndDraftAreGone() {
@@ -452,6 +468,7 @@ class ProductFlowsTest {
             compose.onNodeWithTag("reminder_save").assertIsDisplayed().performClick()
             compose.waitUntil(5000) { reminders().any { it.title == fixture("大字与横屏可编辑") } }
             compose.onNodeWithTag("nav_2").performClick()
+            compose.onNodeWithTag("settings_feedback").performScrollTo().performClick()
             compose.onNodeWithTag("pet_gestures").performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("nav_1").performClick()
             compose.onNodeWithTag("chat_memories").performClick()

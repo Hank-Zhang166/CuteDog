@@ -9,13 +9,7 @@ allprojects { project ->
             def suffix = ".motionpreview"
             def directory = project.layout.buildDirectory.dir("generated/motion-preview").get().asFile
             directory.mkdirs()
-            def manifest = new File(directory, "AndroidManifest.xml")
-            manifest.setText('''<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-    <application android:label="CuteDog 动作预览" tools:replace="android:label" />
-</manifest>
-''', "UTF-8")
             dsl.buildTypes.getByName("debug").applicationIdSuffix = suffix
-            dsl.sourceSets.getByName("debug").manifest.srcFile(manifest)
             def originalTest = project.file("src/androidTest/AndroidManifest.xml")
             if (originalTest.exists()) {
                 def testManifest = new File(directory, "AndroidTestManifest.xml")

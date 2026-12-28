@@ -165,7 +165,7 @@ object ReminderBackupCodec {
             val root = tokener.nextValue() as? JSONObject ?: error("备份必须是 JSON 对象")
             require(tokener.nextClean() == '\u0000') { "JSON 后存在多余内容" }
             require(root.keys().asSequence().toSet() == setOf("format", "schemaVersion", "exportedAt", "reminders")) { "备份顶层字段不匹配" }
-            require(root.get("format") == "CuteDog.Reminders") { "这不是 CuteDog 事项备份" }
+            require(root.get("format") == "CuteDog.Reminders") { "请选择桌宠小助手导出的事项备份" }
             require(integer(root, "schemaVersion") == 1L) { "不支持此备份格式版本" }
             require(integer(root, "exportedAt") in 1..MAX_DATE) { "备份生成时间无效" }
             val items = root.get("reminders") as? JSONArray ?: error("事项列表格式无效")

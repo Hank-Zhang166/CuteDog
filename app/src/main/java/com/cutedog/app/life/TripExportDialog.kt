@@ -187,7 +187,7 @@ internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: Loca
                         style = MaterialTheme.typography.titleSmall)
                     Switch(checked = attach, onCheckedChange = null, enabled = !locked && photoCount > 0)
                 }
-                Text(if (attach) "截图会按原顺序放在对应站点下方。如有票据、订单号等信息，可关闭「附带截图」。"
+                Text(if (attach) "每张图按站点内容宽度的三分之一等比缩放。含票据或订单号时，可关闭「附带截图」。"
                     else "长图会保留时间、地点、交通和备注，不含截图。",
                     color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 if (busy) {

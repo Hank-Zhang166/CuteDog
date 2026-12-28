@@ -32,9 +32,9 @@ class PetBrainTest {
         body.update(.4f, "cuddle", all, day)
         assertEquals("soothe", body.interact("touch_body"))
         val paw = ready()
-        assertEquals("wave", paw.interact("touch_paw"))
+        assertNull(paw.interact("touch_paw"))
         paw.update(.4f, "wave", all, day)
-        assertEquals("lick_paw", paw.interact("touch_paw"))
+        assertNull(paw.interact("touch_paw"))
         val tail = ready()
         assertEquals("tail_wag", tail.interact("touch_tail"))
         tail.update(1f, "tail_wag", all, day)
@@ -129,7 +129,7 @@ class PetBrainTest {
     @Test fun everyDesktopMenuGestureRequestsAReleasedAction() {
         val actions = com.cutedog.app.pet.PetInteractionMenu.actions
         assertEquals(10, actions.size)
-        assertTrue(actions.none { it.intent == com.cutedog.app.pet.PetInteractionMenu.CHAT })
+        assertTrue(actions.none { it.intent in setOf("open_chat", "trot", "walk") })
         assertEquals(actions.size, actions.map { it.intent }.toSet().size)
         assertEquals(actions.size, actions.map { it.label }.toSet().size)
         val available = ReleasedArtwork.REQUIRED_ACTIONS
@@ -218,7 +218,8 @@ class PetBrainTest {
 
     @Test fun livelyDayProducesMovementWhileChargingAvoidsHardExercise() {
         val lively = simulate(12, day.copy(activity = "lively", interactionAgeSeconds = 20f), 3600)
-        assertTrue(lively.any { it.second in setOf("walk", "trot", "hop", "jump") })
+        assertTrue(lively.any { it.second == "hop" })
+        assertTrue(lively.none { it.second in setOf("walk", "trot", "backstep", "jump", "slide_correct", "rebound") })
         val charging = simulate(12, day.copy(activity = "lively", charging = true), 3600)
         assertTrue(charging.none { it.second in setOf("hop", "jump") })
     }

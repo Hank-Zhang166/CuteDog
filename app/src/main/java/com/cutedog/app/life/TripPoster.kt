@@ -171,32 +171,15 @@ private class TravelPoster(private val store: TripStore, private val photos: Boo
             val noteEnd = y
             at(noteY, noteEnd) { card(x, noteY + 5, x + 6, noteEnd - 4, 3f, 0xFFE8A875.toInt()) }
         }
-        if (photos) for (token in item.photos) {
-            val strips = store.strips(token)
-            require(strips.isNotEmpty())
-            val start = y + 24
-            val factor = width.toDouble() / strips.first().first
-            val end = start + (strips.sumOf { it.second } * factor).roundToInt()
-            var originalY = 0
-            for ((part, dimensions) in strips.withIndex()) {
-                val a = start + (originalY * factor).roundToInt()
-                originalY += dimensions.second
-                val b = start + (originalY * factor).roundToInt()
-                if (b <= a) continue
-                at(a, b) {
-                    save()
-                    if (a < start + 26 || b > end - 26) {
-                        clipPath(Path().apply {
-                            addRoundRect(x.toFloat(), start.toFloat(), (x + width).toFloat(), end.toFloat(),
-                                24f, 24f, Path.Direction.CW)
-                        })
-                    }
-                    val bitmap = checkNotNull(store.image(token, part, false))
-                    try { drawBitmap(bitmap, null, Rect(x, a, x + width, b), fill(white)) }
-                    finally { bitmap.recycle(); restore() }
+        if (photos) {
+            val gap = 14
+            val cell = (width - gap * (TRIP_PHOTO_COLUMNS - 1)) / TRIP_PHOTO_COLUMNS
+            for (group in item.photos.chunked(TRIP_PHOTO_COLUMNS)) {
+                val start = y + 20
+                group.forEachIndexed { index, token ->
+                    y = maxOf(y, drawPhoto(token, x + index * (cell + gap), start, cell))
                 }
             }
-            y = end
         }
         val bottom = y + 35
         val after = bottom + 28
@@ -210,6 +193,39 @@ private class TravelPoster(private val store: TripStore, private val photos: Boo
             card(121, top, 1035, bottom, 40f, white)
         })
         return after
+    }
+
+    // Reserve the tallest attachment in each row. Scale strips together, retaining
+    // the entire image and rounding shared boundaries only once to prevent seams.
+    private fun drawPhoto(token: String, x: Int, start: Int, width: Int): Int {
+        val strips = store.strips(token)
+        require(strips.isNotEmpty())
+        val scale = width.toDouble() / strips.first().first
+        val end = start + (strips.sumOf { it.second } * scale).roundToInt().coerceAtLeast(1)
+        var sourceY = 0
+        for ((index, dimensions) in strips.withIndex()) {
+            val top = start + (sourceY * scale).roundToInt()
+            sourceY += dimensions.second
+            val bottom = if (index == strips.lastIndex) end else start + (sourceY * scale).roundToInt()
+            if (bottom <= top) continue
+            at(top, bottom) {
+                val image = checkNotNull(store.image(token, index, false))
+                save()
+                try {
+                    if (top < start + 14 || bottom > end - 14) {
+                        clipPath(Path().apply {
+                            addRoundRect(x.toFloat(), start.toFloat(), (x + width).toFloat(), end.toFloat(),
+                                14f, 14f, Path.Direction.CW)
+                        })
+                    }
+                    drawBitmap(image, null, Rect(x, top, x + width, bottom), fill(white))
+                } finally {
+                    restore()
+                    image.recycle()
+                }
+            }
+        }
+        return end
     }
 
     suspend fun write(output: OutputStream, progress: suspend (Float) -> Unit) {

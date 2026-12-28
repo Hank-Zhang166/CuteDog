@@ -239,7 +239,7 @@ class Device:
         # Its documented drag gesture holds still first, then moves without lifting.
         self.adb("shell", "input", "touchscreen", "motionevent", "DOWN", start_x, start_y)
         try:
-            time.sleep(.75)
+            time.sleep(.23)
             for index in range(1, 7):
                 x = round(start_x + (end_x - start_x) * index / 6)
                 y = round(start_y + (end_y - start_y) * index / 6)
@@ -743,7 +743,7 @@ def main():
             raise AssertionError("Overlay service remains foreground after Stop")
         return {"window_before": before, "window_after": after, "foreground_service": True,
                 "small_non_modal_window": True, "drag_moved": True, "launcher_touch_observed": True,
-                "drag_gesture": "DOWN, hold still 750ms, six MOVE events, UP",
+                "drag_gesture": "DOWN, hold still 230ms, six MOVE events, UP",
                 "outside_touch_icon_bounds": icon_bounds,
                 "outside_touch_point": [(il + ir) // 2, (it + ib) // 2],
                 "external_package": dialer_package, "window_after_return_home": returned_frame,

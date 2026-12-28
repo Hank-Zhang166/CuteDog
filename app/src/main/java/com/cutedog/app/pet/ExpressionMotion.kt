@@ -47,14 +47,21 @@ internal object ExpressionMotion {
         val answer = hold(.43f, .63f, .69f, .955f)
         return when (name) {
             "stand", "breathe" -> {
-                val gain = ease(frame / 6f) * ease((count - frame) / 6f)
-                val listening = sin(phase + .24f * sin(phase * 2f)) * gain
-                val breath = sin(1.9f * clock + .29f * sin(.51f * clock)) * gain
-                val flick = beat(.21f,.055f) - .53f * beat(.27f,.048f) + .7f * beat(.766f,.056f)
-                val air = if (name == "breathe") 1.36f else 1f
-                ExpressionPose(-4.3f * listening, -3.7f * breath * air, .049f * listening,
-                    -7f * flick + 1.6f * breath, .098f * sweep + .062f * flick,
-                    -1.9f * listening, -2.1f * breath, .008f * listening, -2.2f * breath * air)
+                // Short intake, longer exhale. A scent catches the ears, then
+                // the muzzle, and finally shifts the weight towards the toes.
+                val gain = ease(frame / 5f) * ease((count - frame) / 5f)
+                val phaseAir = clock * (TAU * 91f / 300f) + .21f * sin(clock * (TAU * 23f / 300f))
+                val breath = sin(phaseAir + .27f * sin(phaseAir)) * gain
+                val rib = sin(phaseAir + .34f + .27f * sin(phaseAir)) * gain
+                val listening = hold(.04f,.18f,.26f,.43f) - .81f * hold(.52f,.68f,.74f,.98f)
+                val sniff = beat(.55f,.072f) + .68f * beat(.664f,.059f)
+                val step = hold(.41f,.625f,.713f,.96f)
+                val flick = beat(.076f,.052f) - .43f * beat(.143f,.048f) + .79f * beat(.76f,.054f)
+                val air = if (name == "breathe") 1.28f else 1f
+                ExpressionPose(5.6f * listening - 3f * sniff, -3.3f * breath * air + 3f * sniff,
+                    .078f * listening - .032f * sniff + .015f * breath, -9f * flick + 1.7f * rib,
+                    .117f * sweep + .092f * flick + .052f * breath, -4.2f * step + 2f * listening,
+                    -2.8f * rib + 2.2f * step, .01f * listening, -3.5f * rib * air + 2f * step)
             }
             "blink" -> ExpressionPose(1.7f * env, 2.8f * beat(.49f,.43f), -.042f * env,
                 3.9f * beat(.62f,.37f), .042f * env)
@@ -118,11 +125,13 @@ internal object ExpressionMotion {
                     "request_pet" -> .75f * leanIn - answer
                     else -> leanIn - .60f * beat(.47f,.16f) + .8f * answer
                 }
-                ExpressionPose((if (ask) -6f else -9.2f) * press,
-                    (if (pet) 7f else 4.6f) * rub, (if (pet) -.115f else -.09f) * rub,
-                    5.8f * rub - 3.6f * beat(.82f,.105f),
+                val release = beat(.835f,.143f)
+                ExpressionPose((if (ask) -8f else -10.8f) * press + 3.1f * release,
+                    (if (pet) 9f else 6.8f) * rub - 3f * release,
+                    (if (pet) -.14f else -.112f) * rub + .037f * release,
+                    7.2f * rub - 5.9f * beat(.82f,.105f),
                     .174f * sin(phase * (if (ask) 3.15f else 2.15f) - .96f) * env,
-                    -5.3f * carry, 3.7f * rub, -.016f * rub, 3f * press)
+                    -6.7f * carry, 4.3f * rub, -.021f * rub, 3.4f * press)
             }
             "shy", "startled", "relax", "sleepy" -> {
                 val startle = name == "startled"
@@ -140,8 +149,9 @@ internal object ExpressionMotion {
             }
             "tail_wag" -> {
                 val wag = wagAt(frame) * hold(0f,.103f,.875f,1f)
+                val hips = wagAt(frame + 1.68f) * hold(0f,.086f,.835f,1f)
                 ExpressionPose(-5.6f * leanIn, -3f * answer, .068f * leanIn + .04f * answer,
-                    alert, .324f * wag, -3.6f * wag, 1.5f * wag, -.013f * wag, -2f * wag)
+                    alert, .345f * wag, -4.7f * hips, 1.5f * hips, -.017f * hips, -2f * hips)
             }
             "play_ball", "treat" -> {
                 // Nothing near the prop moves during contact. The ears and plume react to the catch.

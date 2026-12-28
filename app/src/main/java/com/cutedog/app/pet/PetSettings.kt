@@ -46,10 +46,11 @@ class PetSettings(context: Context) {
     var pettingEnabled: Boolean
         get() = p.getBoolean("pettingEnabled", true)
         set(v) { p.edit().putBoolean("pettingEnabled", v).apply() }
-    var dragHoldMs: Int
-        get() = PetPress.holdTime(p.getInt("dragHoldMsV2", 0).takeIf { it != 0 },
-            p.getInt("dragHoldMs", PetPress.DEFAULT_HOLD))
-        set(v) { p.edit().remove("dragHoldMs").putInt("dragHoldMsV2", v.coerceIn(PetPress.MIN_HOLD, PetPress.MAX_HOLD)).apply() }
+    val dragHoldMs: Int get() = PetPress.DRAG_MS
+    var autoPeek: Boolean
+        get() = p.getBoolean(AUTO_PEEK, true)
+        set(value) { p.edit().putBoolean(AUTO_PEEK, value).apply() }
+    companion object { internal const val AUTO_PEEK = "autoPeek" }
     var defaultX: Float
         get() = p.getFloat("defaultX", .85f)
         set(v) { p.edit().putFloat("defaultX", v.coerceIn(0f, 1f)).apply() }

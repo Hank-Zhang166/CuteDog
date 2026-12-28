@@ -155,7 +155,7 @@ class PetBrain(seed: Long = System.nanoTime()) {
 
         nextDecision = clock + decisionInterval(context)
         val candidates = catalog.values.filter { policy ->
-            policy.autonomous && policy.id in available && policy.id != currentClip &&
+            policy.autonomous && policy.id !in horizontal && policy.id in available && policy.id != currentClip &&
                 clock - (lastRequested[policy.id] ?: Double.NEGATIVE_INFINITY) >= policy.cooldown &&
                 !(restful && policy.family in setOf(Family.MOVE, Family.PLAY)) &&
                 !(context.charging && policy.id in setOf("jump", "hop"))
@@ -212,8 +212,8 @@ class PetBrain(seed: Long = System.nanoTime()) {
         if (idleAge in 1.5..7.0 && clock >= interactionHoldUntil && !context.charging &&
             !context.powerSaving && !context.quiet && context.activity != "quiet") {
             score *= when (policy.id) {
-                "walk" -> 5.0
-                "trot" -> 3.0
+                "excited", "happy" -> 3.0
+                "tilt", "stretch", "tail_wag" -> 2.0
                 "hop" -> if (context.muted) 20.0 else 9.0
                 else -> 1.0
             }
@@ -273,7 +273,7 @@ class PetBrain(seed: Long = System.nanoTime()) {
         "pet", "head", "pet_head" -> "head"
         "body", "back" -> "body"
         in interactions -> kind.lowercase()
-        "run" -> "trot" // Older saved requests use the current jogging gait.
+        "run", "trot", "walk" -> "excited" // Old prompts now elicit a stationary bounce.
         "toy" -> "ball"
         "soothe", "comfort" -> "calm"
         else -> null
@@ -286,6 +286,8 @@ class PetBrain(seed: Long = System.nanoTime()) {
         val weight: Double, val autonomous: Boolean = true)
 
     companion object {
+        // Free play has a fixed home. Legacy clips are retained for transitions and compatibility.
+        private val horizontal = setOf("walk", "trot", "backstep", "slide_correct", "jump", "rebound")
         private val locomotion = setOf("walk", "trot")
         private val stableClips = setOf("stand", "sit_idle", "lie_idle", "side_lie_idle", "curl_idle", "back_stand",
             "sleep", "breathe", "tail_wag", "relax", "walk", "trot")
@@ -325,7 +327,7 @@ class PetBrain(seed: Long = System.nanoTime()) {
         private val interactions = mapOf(
             "touch_head" to listOf("pet_head", "nuzzle", "tilt"),
             "touch_body" to listOf("cuddle", "soothe", "relax", "happy"),
-            "touch_paw" to listOf("wave", "lick_paw", "stretch"),
+            "belly_up" to listOf("belly_up", "relax"),
             "touch_tail" to listOf("tail_wag"),
             "head" to listOf("pet_head", "nuzzle", "soothe"), "body" to listOf("cuddle", "belly_up", "relax"),
             "nose" to listOf("curious", "tilt"), "call" to listOf("call", "wave"),
@@ -335,7 +337,7 @@ class PetBrain(seed: Long = System.nanoTime()) {
             "wave" to listOf("wave", "call"), "jump" to listOf("jump", "hop"),
             "hop" to listOf("hop"), "treat" to listOf("treat"),
             "ball" to listOf("play_ball"), "follow" to listOf("follow", "look_left", "look_right"),
-            "finger_follow" to listOf("stand", "breathe"), "trot" to listOf("trot", "walk"),
+            "finger_follow" to listOf("stand", "breathe"),
             "excited" to listOf("excited", "happy"),
             "sleepy" to listOf("sleepy", "relax"),
             "shy" to listOf("shy", "tilt"), "startled" to listOf("startled", "focus"),

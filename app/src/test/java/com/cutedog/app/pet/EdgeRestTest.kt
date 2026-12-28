@@ -8,6 +8,20 @@ import org.junit.Test
 class EdgeRestTest {
     private val area = Box(50f, 70f, 350f, 680f)
 
+    @Test fun leapStaysWholeThenCrossesTheRimAtEverySide() {
+        val origin = Point(200f, 240f)
+        for (rim in Rim.entries) {
+            val edge = rim.anchor(origin, area)
+            assertEquals(origin, EdgeLeap.pose(origin, edge, rim, 100f, 0f).center)
+            val poses = (0..60).map { EdgeLeap.pose(origin, edge, rim, 100f, it / 60f) }
+            assertTrue(poses.zipWithNext().all { (a,b) -> b.slip >= a.slip })
+            assertEquals(103f, poses.last().slip, .001f)
+            assertEquals(edge, poses.last().center)
+            if (rim.x != 0) assertTrue(poses[30].center.y < origin.y - 30f)
+            assertEquals(103f, EdgeLeap.pose(edge, edge, rim, 100f, 1f).slip, .001f)
+        }
+    }
+
     @Test fun idleUsesTheClosestReachableEdge() {
         val from = Point(300f, 250f)
         assertEquals(Rim.RIGHT, Rim.closest(from, area, emptyList()))

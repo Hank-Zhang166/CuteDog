@@ -49,7 +49,7 @@ internal fun readBoundedJson(context: Context, uri: Uri, maximum: Int = 2 * 1024
             val count = input.read(buffer)
             if (count < 0) break
             size += count
-            require(size <= maximum) { "文件大于 2 MB，请选择 CuteDog 导出的事项备份。" }
+            require(size <= maximum) { "文件大于 2 MB，请选择桌宠小助手导出的事项备份。" }
             output.write(buffer, 0, count)
         }
         val decoder = Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)

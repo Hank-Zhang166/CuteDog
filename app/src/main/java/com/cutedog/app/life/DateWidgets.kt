@@ -156,7 +156,7 @@ internal fun DateReminderSwitch(label: String, detail: String, checked: Boolean,
         if ((checked || requested) && !allowed) TextButton({
             runCatching { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
-                .onFailure { context.message("请在系统设置中开启 CuteDog 通知。") }
+                .onFailure { context.message("请在系统设置中开启桌宠小助手通知。") }
         }) { Text("系统通知已关闭，前往设置") }
     }
 }

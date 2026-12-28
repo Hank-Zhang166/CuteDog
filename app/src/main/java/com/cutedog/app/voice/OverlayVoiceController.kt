@@ -42,7 +42,7 @@ internal class OverlayVoiceController(
     }
 
     private fun showSetupHint() {
-        onStatus("请在 CuteDog 的「小狗」页启用桌宠麦克风，再回到这里按住说话。")
+        onStatus("请在桌宠小助手的「小狗」页启用桌宠麦克风，再回到这里按住说话。")
     }
 
     fun submit() { conversation.submit() }

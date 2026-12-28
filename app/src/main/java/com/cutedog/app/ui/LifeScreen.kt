@@ -26,6 +26,7 @@ import com.cutedog.app.R
 import com.cutedog.app.life.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 
 internal enum class LifeSection(val key: String, val title: String, val tint: Color) {
     MEMO("memo", "备忘录", Color(0xFFF1CE98)),
@@ -95,28 +96,28 @@ internal fun HomeVoiceControls(onStatus: (String) -> Unit) {
 }
 
 @Composable
-internal fun HomeTools(pending: Int, open: (LifeSection) -> Unit) {
+internal fun HomeTools(pending: Int, hints: Map<LifeSection, HomeHint>, open: (LifeSection) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("home_tools")) {
         val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
         val columns = if (maxWidth >= 300.dp * fontScale) 3 else 2
-        val gap = 10.dp
+        val gap = 9.dp
         val cell = (maxWidth - gap * (columns - 1)) / columns
-        val icon = (cell * .69f).coerceIn(56.dp, 96.dp)
+        val icon = (cell * .50f).coerceIn(42.dp, 68.dp)
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             for (row in LifeSection.entries.filterNot { it == LifeSection.TRIP }.chunked(columns)) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (entry in row) {
-                        LifeTile(entry, icon, pending, Modifier.weight(1f).fillMaxHeight()) { open(entry) }
+                        LifeTile(entry, icon, pending, hints[entry], Modifier.weight(1f).fillMaxHeight()) { open(entry) }
                     }
                 }
             }
-            TravelTile { open(LifeSection.TRIP) }
+            TravelTile(hints[LifeSection.TRIP]) { open(LifeSection.TRIP) }
         }
     }
 }
 
 @Composable
-private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, modifier: Modifier, open: () -> Unit) {
+private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, hint: HomeHint?, modifier: Modifier, open: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val dark = c.surface.luminance() < .35f
     val source = remember { MutableInteractionSource() }
@@ -140,7 +141,7 @@ private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, modifier: Modif
                 drawCircle(rim, radius, center)
                 drawCircle(rim, radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
             }
-        }.padding(horizontal = 5.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        }.padding(horizontal = 5.dp, vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             LifeObject(entry, side)
             if (entry == LifeSection.MEMO && pending > 0) {
@@ -153,6 +154,9 @@ private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, modifier: Modif
         }
         Text(entry.title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 3.dp))
+        Text(hint?.label.orEmpty(), color = if (hint?.urgent == true) c.error else c.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("hint_" + entry.key).padding(top = 2.dp))
     }
 }
 
@@ -171,7 +175,7 @@ internal fun VoiceExamples(close: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text("试着这样说") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("在首页、陪伴或桌宠菜单按住麦克风，说完松手。需要改动记录时，先核对再保存。")
+                Text("按住小狗不动 0.5 秒，看到麦克风后说话，松手发送。也可直接按住麦克风。改动记录前请核对。")
                 examples.forEach { (section, phrase) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LifeObject(section, 38.dp)

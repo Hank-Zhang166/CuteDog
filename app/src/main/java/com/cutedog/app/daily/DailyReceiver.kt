@@ -33,7 +33,7 @@ class DailyReceiver : BroadcastReceiver() {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "每日温暖问候", NotificationManager.IMPORTANCE_LOW).apply {
-            description = "每天至多一次的静音问候，可在 CuteDog 设置中关闭"
+            description = "每天至多一次的静音问候，可在桌宠小助手设置中关闭"
             setSound(null, null)
             enableVibration(false)
             setShowBadge(false)
@@ -53,7 +53,7 @@ class DailyReceiver : BroadcastReceiver() {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             val notification = Notification.Builder(context, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
-                .setContentTitle("CuteDog · 给今天的你")
+                .setContentTitle("桌宠小助手 · 给今天的你")
                 .setContentText(quote.text)
                 .setStyle(Notification.BigTextStyle().bigText(quote.text))
                 .setContentIntent(contentIntent)

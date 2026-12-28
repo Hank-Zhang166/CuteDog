@@ -9,15 +9,13 @@ internal object PetInteractionMenu {
 
     fun setChatVisible(visible: Boolean) { chat.value = visible }
 
-    const val CHAT = "open_chat"
     data class Action(val intent: String, val label: String)
 
-    // Chat and the microphone are utilities above the five pairs of dog actions.
     val actions = listOf(
         Action("ball", "投球"), Action("treat", "喂食"),
         Action("pet", "摸摸"), Action("cuddle", "抱抱"),
         Action("wave", "站起来"), Action("touch_tail", "摇尾巴"),
-        Action("jump", "跳高高"), Action("trot", "慢跑"),
+        Action("jump", "跳高高"), Action("belly_up", "翻肚皮"),
         Action("call", "呼唤"), Action("sleep", "陪我休息"),
     )
 }

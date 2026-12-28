@@ -36,11 +36,12 @@ internal class PetMenuView(
     name: String,
     onAction: (String) -> Unit,
     voiceReady: () -> Boolean,
+    private val onMicPress: () -> Unit = {},
 ) : ScrollView(context) {
     private val panel = LinearLayout(context)
     private val header = LinearLayout(context)
     private val heading = TextView(context)
-    private val chat = Button(context)
+    private val autoPeek = android.widget.Switch(context)
     private val mic = Button(context)
     private val status = TextView(context)
     private val stop = Button(context)
@@ -79,9 +80,16 @@ internal class PetMenuView(
             setPadding(dp(3), dp(2), dp(3), dp(2))
             ViewCompat.setAccessibilityHeading(this, true)
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(chat.apply {
-            text = "聊聊天"
-            setOnClickListener { onAction(PetInteractionMenu.CHAT) }
+        val prefs = PetSettings(context)
+        header.addView(autoPeek.apply {
+            text = "10 秒贴边"
+            gravity = Gravity.CENTER_VERTICAL
+            minHeight = dp(48)
+            switchPadding = dp(6)
+            textSize = 13f
+            contentDescription = "无操作 10 秒后自动贴边"
+            isChecked = prefs.autoPeek
+            setOnCheckedChangeListener { _, enabled -> prefs.autoPeek = enabled }
         }, LinearLayout.LayoutParams(-2, -2))
         panel.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
         mic.apply {
@@ -157,6 +165,7 @@ internal class PetMenuView(
 
     private fun pressMic() {
         if (holding) return
+        onMicPress()
         stop.visibility = View.GONE
         holding = voice.start()
         if (holding) {
@@ -204,7 +213,12 @@ internal class PetMenuView(
         heading.setTextColor(colors.ink)
         heading.compoundDrawableTintList = ColorStateList.valueOf(colors.caramel)
         status.setTextColor(colors.muted)
-        styleAction(chat, colors, action = PetInteractionMenu.CHAT)
+        autoPeek.setTextColor(colors.ink)
+        val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
+        autoPeek.thumbTintList = ColorStateList(states, intArrayOf(colors.accent, colors.muted))
+        autoPeek.trackTintList = ColorStateList(states, intArrayOf(
+            ColorUtils.setAlphaComponent(colors.caramel, 150), ColorUtils.setAlphaComponent(colors.muted, 46)))
+
         styleAction(mic, colors, primary = true)
         styleAction(stop, colors)
         actions.forEachIndexed { index, button ->
@@ -327,7 +341,7 @@ internal class PetMenuView(
             } ?: return null
         val width = minOf(area.width(), widthLimit)
         val height = minOf(area.height(), heightLimit)
-        // If the dog leaves less space above it, share a row between voice and text.
+        // If the dog leaves less space above it, share a row between voice and the idle switch.
         // Keep 48 dp touch targets and a scrolling fallback for large type and narrow screens.
         val compact = height < dp(414) && width >= dp(244)
         if (compact != (mic.parent === header)) {
@@ -391,12 +405,6 @@ private fun menuGlyph(action: String) = Path().apply {
             quadTo(12f, 1f, 15f, 7f); quadTo(19f, 6f, 19f, 10f)
         }
         "pet" -> paw()
-        PetInteractionMenu.CHAT -> {
-            moveTo(6f, 17f); cubicTo(-2f, 9f, 6f, 2f, 13f, 4f)
-            cubicTo(26f, 5f, 23f, 20f, 11f, 18f)
-            lineTo(5f, 21f); close()
-            line(8, 11, 9, 11); line(12, 11, 16, 11)
-        }
         "call" -> {
             line(3, 9, 8, 9); lineTo(16f, 4f); lineTo(16f, 20f)
             lineTo(8f, 15f); lineTo(3f, 15f); close()
@@ -424,9 +432,11 @@ private fun menuGlyph(action: String) = Path().apply {
             cubicTo(11f, 14f, 14f, 9f, 16f, 11f)
             moveTo(4f, 21f); quadTo(12f, 22f, 16f, 18f)
         }
-        "trot" -> {
-            line(3, 6, 14, 6); line(7, 12, 20, 12); line(3, 18, 14, 18)
-            line(16, 8, 20, 12); lineTo(16f, 16f)
+        "belly_up" -> {
+            moveTo(4f, 8f); cubicTo(6f, 0f, 22f, 4f, 21f, 13f)
+            cubicTo(21f, 23f, 4f, 24f, 3f, 13f)
+            line(1, 17, 3, 13); lineTo(7f, 15f)
+            ring(12, 12, 3f)
         }
         else -> paw()
     }

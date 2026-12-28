@@ -36,7 +36,7 @@ internal fun OnboardingScreen(onFinish: () -> Unit) {
     val descriptions = listOf(
         "一只住在手机里的萨摩耶。你可以轻轻摸摸我，也可以只是让我安静地陪一会儿。",
         "点首页的「备忘录」就能打字记录。连接豆包后，按住麦克风说一句，松手就会打开草稿。核对后点保存。",
-        "允许悬浮窗后，我能陪你切换应用。10 秒没互动，我会悄悄趴在屏幕边上。点一下我的脑袋，就能叫我回来。",
+        "允许悬浮窗后，我会陪你切换应用。默认 10 秒没互动，我就趴在屏幕边。轻点脑袋叫我回来。",
         "聊天需要连接你选择的模型服务。普通聊天会携带近期对话，长期记忆默认关闭。",
         "选一个舒服的节奏。以后想调整，随时去「小狗」里看看。"
     )
@@ -47,7 +47,7 @@ internal fun OnboardingScreen(onFinish: () -> Unit) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         PawMark(Modifier.size(42.dp))
-                        Text("CuteDog", style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                        Text("桌宠小助手", style = MaterialTheme.typography.titleMedium, color = colors.primary)
                     }
                     TextButton(onClick = onFinish, modifier = Modifier.testTag("onboarding_skip")) { Text("稍后了解") }
                 }
@@ -71,13 +71,13 @@ internal fun OnboardingScreen(onFinish: () -> Unit) {
                         }
                         1 -> IntroCard(LifeSection.MEMO, "试着这样说", "“明天九点提醒我，明晚五点开会。”",
                             "明天 09:00 提醒，17:00 开会。需要通知时再授权。")
-                        2 -> IntroCard(LifeSection.CHECKLIST, "双击小狗打开菜单", "可以玩球、喂食或按住麦克风说话。点菜单外就能收起。",
-                            "想移动我，稍按一下再拖。通知和应用里都可以隐藏或停止桌宠。")
+                        2 -> IntroCard(LifeSection.CHECKLIST, "双击小狗打开菜单", "可以玩球、喂食、用麦克风说话，或关闭自动贴边。点菜单外收起。",
+                            "按住 0.2 秒后拖动，原地按住 0.5 秒说话，贴边时也一样。")
                         3 -> IntroCard(LifeSection.ITEMS, "语音指令保存在本机", "按住说话时，豆包会实时听写本次语音。",
                             "识别出的指令留在本机聊天记录里，后续对话会跳过这些指令。")
                         4 -> {
                             SoftCard(Modifier.fillMaxWidth()) {
-                                OnboardingToggle("更安静地陪伴", "减少主动走动，适合专注和休息。", quiet) { quiet = it; prefs.activity = if (it) "quiet" else "balanced" }
+                                OnboardingToggle("更安静地陪伴", "减少主动互动，适合专注和休息。", quiet) { quiet = it; prefs.activity = if (it) "quiet" else "balanced" }
                                 HorizontalDivider(color = colors.outlineVariant)
                                 OnboardingToggle("减少动态效果", "降低动作强度，给眼睛更多休息。", reduced) { reduced = it; prefs.reducedMotion = it }
                             }

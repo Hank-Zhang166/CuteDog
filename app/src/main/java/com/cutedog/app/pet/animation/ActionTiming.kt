@@ -42,7 +42,14 @@ internal object ActionTiming {
                 val i = if (id == "land") frame + 16 else frame
                 when (i) { in 9..20 -> 1.12; in 21..24 -> 1.05; else -> 1.23 }
             }
-            "hop" -> 1.10 + .18 * lead - .12 * accent(.79, .17)
+            // Give the hind legs time to gather, then preserve one clock
+            // throughout free flight. The forefeet take the landing first.
+            "hop" -> when (frame) {
+                in 0..4 -> 1.02 - .14 * accent(.15, .133)
+                in 5..6 -> 1.29
+                in 7..18 -> 1.10
+                else -> .98 + .19 * accent(.787, .09) - .15 * accent(.906, .089)
+            }
             "backstep", "slide_correct" -> 1.19 + .12 * lead - .18 * finish
             "rebound" -> 1.20 - .14 * finish
             "pause" -> 1.20 - .22 * settle
@@ -55,7 +62,8 @@ internal object ActionTiming {
             "lick_paw" -> 1.30 - .22 * settle
             "stretch", "yawn" -> 1.24 - .32 * settle + .06 * lead
             "belly_up" -> 1.20 - .15 * settle + .08 * finish
-            "wave" -> 1.17 - .14 * settle
+            "wave" -> 1.18 - .18 * accent(.295, .12) + .09 * accent(.385, .056) -
+                .29 * accent(.52, .14) - .23 * accent(.70, .08)
             "tail_wag" -> if (approaching) 1.38 else 1.12 + .10 * cos(2 * PI * t)
             "look_left", "look_right", "curious", "look_around", "seek", "follow" ->
                 1.21 + .32 * lead + .16 * finish - .21 * settle
@@ -63,7 +71,8 @@ internal object ActionTiming {
             "pet_head", "nuzzle", "cuddle", "soothe" ->
                 1.18 + .22 * lead - .20 * accent(.29, .17) - .14 * accent(.65, .17)
             "sleepy", "relax", "shy" -> 1.11 + .14 * lead - .17 * settle
-            "happy", "excited" -> 1.18 + .11 * lead - .14 * finish
+            "happy", "excited" -> 1.12 + .12 * lead + .17 * accent(.35,.10) -
+                .19 * accent(.56,.13) + .15 * accent(.73,.115) - .18 * finish
             "startled" -> 1.18 + .19 * lead - .26 * accent(.35, .15)
             else -> 1.0
         }

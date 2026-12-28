@@ -56,3 +56,18 @@ internal class EdgePush {
         const val PUSH_MS = 300L
     }
 }
+
+/** Launch distance and height use the same air time. The last portion passes outside the rim. */
+internal object EdgeLeap {
+    data class Pose(val center: Point, val slip: Float, val pitch: Float)
+    fun pose(home: Point, anchor: Point, rim: Rim, side: Float, t: Float): Pose {
+        val phase = t.coerceIn(0f, 1f)
+        val full = home.distance(anchor) + side * 1.03f
+        val distance = full * phase
+        val inside = minOf(distance, home.distance(anchor))
+        val arc = side * (if (rim == Rim.TOP) .12f else .36f) * 4f * phase * (1f - phase)
+        val center = Point(home.x + rim.x * inside, home.y + rim.y * inside - arc)
+        val pitch = if (rim.x == 0) 0f else rim.x * (phase - .5f) * 18f * kotlin.math.sin(Math.PI * phase).toFloat()
+        return Pose(center, distance - inside, pitch)
+    }
+}

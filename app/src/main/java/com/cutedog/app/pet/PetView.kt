@@ -29,7 +29,22 @@ class PetView(context: Context) : View(context) {
     private val growth = GrowthStore(context.applicationContext)
     private val hasRigAssets = context.assets.list("pet3d")?.contains("manifest.json") == true
     private var rigPlayer: FrameClipPlayer? = null
+    internal val pivotFrames get() = rigPlayer?.pivotFrames.orEmpty()
+    internal var pivotPose: ClipPlaybackFrame? = null
+        set(value) {
+            if (field !== value) { field = value; invalidate() }
+        }
     internal val edgeFace get() = rigPlayer?.edgeFace
+    internal val hopFrame: Float? get() = rigFrame?.takeIf { it.clipId == "hop" && it.bitmap != null }?.let {
+        it.frameIndex + (rigPlayer?.progress ?: 0f)
+    }
+    internal fun prepareLeap() {
+        if (hopFrame?.let { it < 8f } == true) return
+        brain.interact("hop", PetBrain.InteractionSource.USER)?.let {
+            if (rigPlayer?.request(it) == false) brain.requestRejected(it)
+        }
+        resume()
+    }
     private var rigFrame: ClipPlaybackFrame? = null
     private var interactionAge = 0f
     private val authoredTravel = AuthoredTravelAccumulator()
@@ -108,6 +123,7 @@ class PetView(context: Context) : View(context) {
     private val frameLifecycle = FrameScheduleGate()
     private val running: Boolean get() = frameLifecycle.running
     private var press: PetPress? = null
+    internal val talk = HoldToTalk(this)
     private val holdFeedback = Runnable {
         val contact = press ?: return@Runnable
         if (!contact.stroking && contact.canDrag && !settings.locked && isShown && settings.haptics)
@@ -117,6 +133,7 @@ class PetView(context: Context) : View(context) {
     private var secondTap = false
     private val pointerGaze = PointerGaze()
     private val coat = CoatRig()
+    private val padEdge = Path()
     private var smoothDrawing = false
     private var drawnFrame: ClipPlaybackFrame? = null
     private var drawnWithMesh = false
@@ -179,7 +196,7 @@ class PetView(context: Context) : View(context) {
             if (player != null) {
                 authoredStepSequence++
                 player.naturalTiming = !settings.reducedMotion
-                val frame = player.tick(seconds, approveAuthoredTravel, approveAuthoredEntry)
+                val frame = player.tick(if (pivotPose == null) seconds else 0.0, approveAuthoredTravel, approveAuthoredEntry)
                 frame.rejectedTravelTarget?.let(brain::requestRejected)
                 if (frame.error != rigFrame?.error) needsInvalidate = true
                 rigFrame = frame
@@ -255,7 +272,7 @@ class PetView(context: Context) : View(context) {
         }
     }
     init {
-        contentDescription = "${settings.name}，轻触互动，双击打开互动菜单"
+        contentDescription = "${settings.name}，轻触互动，双击打开互动菜单，长按说话"
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         isClickable = true
         setLayerType(LAYER_TYPE_HARDWARE, null)
@@ -279,7 +296,7 @@ class PetView(context: Context) : View(context) {
             }
             brain.interact(command, source)?.let { if (rigPlayer?.request(it) == false) brain.requestRejected(it) }
         } else behavior.react(when (intent) {
-            "nuzzle", "body", "touch_body" -> "cuddle"; "touch_head" -> "pet"; "touch_tail" -> "happy"; "touch_paw" -> "wave"; else -> intent
+            "nuzzle", "body", "touch_body" -> "cuddle"; "touch_head" -> "pet"; "touch_tail" -> "happy"; else -> intent
         })
         audio.play(when (intent) {
             "jump", "toy", "ball" -> "ball"
@@ -348,7 +365,7 @@ class PetView(context: Context) : View(context) {
         context.applicationContext.registerComponentCallbacks(memoryCallbacks)
         attachedViews.removeAll { it.get() == null || it.get() === this }
         attachedViews.add(WeakReference(this))
-        if (hasRigAssets && rigPlayer == null) rigPlayer = FrameClipPlayer(context).also { player ->
+        if (hasRigAssets && rigPlayer == null) rigPlayer = FrameClipPlayer(context, forDocking = onDrag != null).also { player ->
             if (desiredHeading != 0) player.requestHeading(desiredHeading)
             brain.pendingTarget?.let(player::request)
         }
@@ -368,7 +385,7 @@ class PetView(context: Context) : View(context) {
         super.onDraw(canvas)
         drawCount++
         if (hasRigAssets) {
-            val frame = rigFrame
+            val frame = pivotPose ?: rigFrame
             val pixels = frame?.bitmap
             drawnFrame = frame
             drawnWithMesh = false
@@ -383,7 +400,7 @@ class PetView(context: Context) : View(context) {
                     pointerGaze.position(dest.left, dest.top, side, clip.heading == ClipHeading.RIGHT,
                         project = coat.projectGaze(clip))
                     coat.pose(pointerGaze, regions, player.motion, clip, frame.frameIndex,
-                        if (smoothDrawing) player.progress else 0f, side)
+                        if (smoothDrawing && pivotPose == null) player.progress else 0f, side)
                     drawnWithMesh = true
                 }
                 // The whole-dog reference's planted paws meet the floor at y=428.
@@ -399,7 +416,20 @@ class PetView(context: Context) : View(context) {
                 canvas.restore()
                 paint.alpha = 255
                 if (drawnWithMesh) {
-                    canvas.drawBitmapMesh(pixels, pointerGaze.divisions, pointerGaze.divisions, pointerGaze.vertices, 0, null, 0, paint)
+                    val near = coat.nearMesh
+                    val far = coat.farMesh
+                    val crossing = coat.crossing
+                    if (near == null || far == null || crossing == null) drawSurface(canvas, pixels, pointerGaze.vertices)
+                    else {
+                        canvas.save()
+                        canvas.clipPath(padOutline(crossing.overlap, far))
+                        drawSurface(canvas, pixels, far)
+                        canvas.restore()
+                        canvas.save()
+                        canvas.clipOutPath(padOutline(crossing.gap, near))
+                        drawSurface(canvas, pixels, near)
+                        canvas.restore()
+                    }
                 } else canvas.drawBitmap(pixels, source, dest, paint)
             } else if (frame?.error != null) {
                 paint.alpha = 255; paint.color = Color.rgb(77, 85, 75)
@@ -429,6 +459,22 @@ class PetView(context: Context) : View(context) {
         drawPose(canvas, behavior.state.pose, mix)
         canvas.restore()
     }
+    private fun drawSurface(canvas: Canvas, pixels: Bitmap, mesh: FloatArray) {
+        canvas.drawBitmapMesh(pixels, pointerGaze.divisions, pointerGaze.divisions, mesh, 0, null, 0, paint)
+    }
+
+    private fun padOutline(edge: FloatArray, mesh: FloatArray): Path {
+        padEdge.rewind()
+        for (i in edge.indices step 2) {
+            val x = if (coat.facingRight) 512f - edge[i] else edge[i]
+            val px = pointerGaze.screenAt(x, edge[i+1], 0, mesh)
+            val py = pointerGaze.screenAt(x, edge[i+1], 1, mesh)
+            if (i == 0) padEdge.moveTo(px, py) else padEdge.lineTo(px, py)
+        }
+        padEdge.close()
+        return padEdge
+    }
+
     private fun drawPose(canvas: Canvas, pose: Int, alpha: Float) {
         paint.alpha = (255 * alpha).toInt().coerceIn(0, 255)
         val moving = pose == 1 && walk != null && abs(behavior.velocity) > .005f
@@ -447,6 +493,7 @@ class PetView(context: Context) : View(context) {
     internal fun cancelContact() {
         val contact = press ?: return
         press = null
+        talk.finish(false)
         removeCallbacks(holdFeedback)
         secondTap = false
         pressedPart = null
@@ -476,6 +523,7 @@ class PetView(context: Context) : View(context) {
                 val contact = PetPress(event.rawX, event.rawY, event.eventTime, settings.dragHoldMs,
                     slop, settings.pettingEnabled, onDrag != null && !settings.locked)
                 press = contact
+                talk.arm(contact)
                 onPetTouch?.invoke()
                 if (contact.canDrag) {
                     onDrag?.invoke(Drag.PRESS, 0f, 0f)
@@ -505,6 +553,7 @@ class PetView(context: Context) : View(context) {
                 val wasStroking = contact.stroking
                 val wasDragging = contact.dragging
                 contact.sample(event.rawX, event.rawY, event.eventTime)
+                talk.moved(contact)
                 if (contact.dragging) {
                     if (!wasDragging) {
                         coat.release(event.eventTime / 1000.0)
@@ -515,7 +564,7 @@ class PetView(context: Context) : View(context) {
                 }
                 if (contact.stroking && !wasStroking) {
                     removeCallbacks(holdFeedback)
-                    pressedPart?.let { interact(it.strokeIntent) }
+                    pressedPart?.let { if (it == PetPart.PAW) countPawContact() else interact(it.strokeIntent) }
                     if (settings.haptics) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
                 if (contact.stroking && hypot(contact.dx, contact.dy) >= slop * 3f) {
@@ -542,10 +591,12 @@ class PetView(context: Context) : View(context) {
                 onPetTouch?.invoke()
                 removeCallbacks(holdFeedback)
                 contact.sample(event.rawX, event.rawY, event.eventTime)
+                talk.moved(contact)
                 pointerGaze.release()
                 coat.release(event.eventTime / 1000.0)
                 touchActive = false; authoredTravel.clear()
                 if (hasRigAssets) wakeForContact()
+                talk.finish(true)
                 if (contact.dragging) onDrag?.invoke(Drag.DROP, contact.dx, contact.dy)
                 else if (contact.isTap(event.eventTime)) {
                     if (secondTap) onInteractionMenu?.invoke()
@@ -553,7 +604,7 @@ class PetView(context: Context) : View(context) {
                         lastTap = event.eventTime
                         pendingPart = pressedPart
                         lastTapX = contact.x; lastTapY = contact.y
-                        if (!settings.reducedMotion) rigPlayer?.prepareTouch()
+                        if (!settings.reducedMotion && pendingPart != PetPart.PAW) rigPlayer?.prepareTouch()
                         postDelayed(singleTap, ViewConfiguration.getDoubleTapTimeout().toLong())
                     }
                 }
@@ -566,8 +617,59 @@ class PetView(context: Context) : View(context) {
     }
     private fun surfacePoint(x: Float, y: Float): Pair<Float, Float> {
         val side = dest.width()
+        val near = coat.nearMesh
+        val far = coat.farMesh
+        val crossing = coat.crossing
+        if (drawnWithMesh && near != null && far != null && crossing != null) {
+            val uv = pointerGaze.sourceAt(x, y, dest.left, dest.top, side, near)
+            if (!PawMotion.behind(crossing.gap, (if (coat.facingRight) 1f - uv.first else uv.first) * 512f, uv.second * 512f)) return uv
+            return pointerGaze.sourceAt(x, y, dest.left, dest.top, side, far)
+        }
         return if (drawnWithMesh) pointerGaze.sourceAt(x, y, dest.left, dest.top, side)
             else ((x - dest.left) / side) to ((y - dest.top) / side)
+    }
+
+    internal fun hitsCoat(x: Float, y: Float): Boolean = partAt(x, y) != null
+
+    internal fun followProp(x: Float, y: Float) {
+        if (settings.reducedMotion || dest.isEmpty) return
+        val right = rigPlayer?.manifest?.clips?.get(drawnFrame?.clipId)?.heading == ClipHeading.RIGHT
+        pointerGaze.follow((x - dest.left) / dest.width() - if (right) .52f else 0f, (y - dest.top) / dest.height())
+        wakeForContact()
+    }
+
+    internal fun biteProp(ball: Boolean) {
+        if (settings.reducedMotion) return
+        coat.bite(SystemClock.uptimeMillis() / 1000.0, ball)
+        wakeForContact()
+    }
+
+    internal fun releaseProp() {
+        coat.stopBite()
+        pointerGaze.release()
+        wakeForContact()
+    }
+
+    /** Project the current lip anchor through the same mesh as the visible artwork. */
+    internal fun muzzle(out: PointF): Boolean {
+        val frame = drawnFrame ?: return false
+        val player = rigPlayer ?: return false
+        val clip = player.manifest?.clips?.get(frame.clipId) ?: return false
+        val head = player.regions?.bounds(clip.id, frame.frameIndex, PetPart.HEAD) ?: return false
+        if (dest.isEmpty || frame.bitmap == null) return false
+        val turning = clip.heading != clip.exitHeading
+        val right = (clip.heading == ClipHeading.RIGHT) xor (turning && frame.frameIndex * 2 > clip.frames.size)
+        val frontal = when (clip.id) {
+            "wave" -> frame.frameIndex in 22..43
+            "turn", "turn_to_left" -> frame.frameIndex in 20..36
+            else -> false
+        }
+        val across = if (frontal) .44f else .16f
+        val x = head.left + (head.right - head.left) * if (right) 1f - across else across
+        val y = head.top + (head.bottom - head.top) * .64f
+        if (drawnWithMesh) out.set(pointerGaze.screenAt(x, y, 0), pointerGaze.screenAt(x, y, 1))
+        else out.set(dest.left + dest.width() * x / 512f, dest.top + dest.height() * y / 512f)
+        return true
     }
 
     private fun partAt(x: Float, y: Float): PetPart? {
@@ -585,8 +687,15 @@ class PetView(context: Context) : View(context) {
     private fun clickPart(part: PetPart): Boolean {
         super.performClick()
         lastTouchPart = part
-        interact(part.tapIntent(settings.tapAction))
+        if (part == PetPart.PAW) countPawContact() else interact(part.tapIntent(settings.tapAction))
         return true
+    }
+
+    // The paw is already responding to the finger through CoatRig. Do not cut away
+    // to a wave, standing pose or the user's generic body tap action on release.
+    private fun countPawContact() {
+        interactionAge = 0f
+        growth.recordInteraction()
     }
 
     override fun performClick(): Boolean = clickPart(PetPart.BODY)
@@ -602,6 +711,8 @@ class PetView(context: Context) : View(context) {
             put("actualFrameChanges", if (hasRigAssets) actualFrameChanges else org.json.JSONObject.NULL)
             put("clipId", rigFrame?.clipId ?: org.json.JSONObject.NULL)
             put("lastTouchPart", lastTouchPart?.name ?: org.json.JSONObject.NULL)
+            put("pawResponses", coat.pawResponses)
+            put("lastPawX", coat.lastPawX.toDouble())
             put("touchDownCount", downCount)
             put("previousDownPart", previousDownPart?.name ?: org.json.JSONObject.NULL)
             put("lastDownPart", lastDownPart?.name ?: org.json.JSONObject.NULL)

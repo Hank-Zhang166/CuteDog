@@ -25,8 +25,6 @@ import com.cutedog.app.data.Reminder
 import com.cutedog.app.data.ReminderRepository
 import com.cutedog.app.reminder.ReminderScheduler
 import com.cutedog.app.daily.DailyScheduler
-import com.cutedog.app.daily.DailyRepository
-import com.cutedog.app.daily.DailyQuote
 import com.cutedog.app.life.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -51,18 +49,18 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val repository = remember { ReminderRepository(context.applicationContext) }
     val scheduler = remember { ReminderScheduler(context.applicationContext) }
-    val daily = remember { DailyRepository(context.applicationContext) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var openGreeting by rememberSaveable { mutableStateOf(false) }
     var section by rememberSaveable { mutableStateOf(if (initialReminderId > 0) LifeSection.MEMO else null) }
     fun navigate(index: Int, target: LifeSection? = null) {
         currentReview = null
         section = target
+        openGreeting = false
         tab = index
     }
     var revision by remember { mutableIntStateOf(0) }
     var restoreRevision by remember { mutableIntStateOf(0) }
     var items by remember { mutableStateOf<List<Reminder>>(emptyList()) }
-    var quote by remember { mutableStateOf<DailyQuote?>(null) }
     var editing by remember { mutableStateOf<Reminder?>(null) }
     var editingId by rememberSaveable { mutableLongStateOf(0L) }
     var editorVisible by rememberSaveable { mutableStateOf(false) }
@@ -125,14 +123,13 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
     LaunchedEffect(revision) {
         try {
             items = withContext(Dispatchers.IO) { repository.list() }
-            quote = withContext(Dispatchers.IO) { daily.today() }
             loadError = null
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { loadError = "读取本地数据失败，请重试。" }
         loading = false
     }
     LaunchedEffect(initialReminderId, openDaily, launchSequence, openChat, showMissed, lifePage) {
-        if (openDaily) { navigate(0); editorVisible = false }
+        if (openDaily) { navigate(2); openGreeting = true; editorVisible = false }
         if (openChat) { navigate(1); editorVisible = false }
         LifeSection.entries.firstOrNull { it.key == lifePage }?.let {
             navigate(0, it)
@@ -253,13 +250,12 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
                             }, { title, time -> edit(null, title, time) }, createdId, back)
                     }
                 }
-                tab == 0 -> HomeScreen(visibleItems, quote, onAdd = { edit(null) },
-                    onTool = { navigate(0, it) }, onChat = { navigate(1) }, onPetSettings = { navigate(2) },
-                    onEdit = { edit(it) }, onComplete = { complete(it) }, onFavorite = {
-                        quote?.let { current -> scope.launch { withContext(Dispatchers.IO) { daily.toggleFavorite(current.id) }; revision++ } }
-                    })
+                tab == 0 -> HomeScreen(visibleItems, revision, onAdd = { edit(null) },
+                    onTool = { navigate(0, it) }, onPetSettings = { navigate(2) },
+                    onEdit = { edit(it) }, onComplete = { complete(it) })
                 tab == 1 -> ChatScreen()
-                else -> SettingsScreen(onNotificationPermission = { requestNotifications() }, onRefresh = { revision++ })
+                else -> SettingsScreen(onNotificationPermission = { requestNotifications() },
+                    openGreeting = openGreeting, greetingOpened = { openGreeting = false })
             }
             }
         }

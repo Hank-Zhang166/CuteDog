@@ -22,9 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.cutedog.app.pet.OverlayService
-import com.cutedog.app.pet.PetPress
 import com.cutedog.app.pet.PetSettings
-import kotlin.math.roundToInt
 
 @Composable
 internal fun GestureSettingsDialog(onDismiss: () -> Unit) {
@@ -32,7 +30,6 @@ internal fun GestureSettingsDialog(onDismiss: () -> Unit) {
     val prefs = remember { PetSettings(context) }
     var tap by rememberSaveable { mutableStateOf(prefs.tapAction) }
     var petting by rememberSaveable { mutableStateOf(prefs.pettingEnabled) }
-    var hold by rememberSaveable { mutableFloatStateOf(prefs.dragHoldMs.toFloat()) }
     var x by rememberSaveable { mutableFloatStateOf(prefs.defaultX) }
     var y by rememberSaveable { mutableFloatStateOf(prefs.defaultY) }
     val colors = MaterialTheme.colorScheme
@@ -45,19 +42,18 @@ internal fun GestureSettingsDialog(onDismiss: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     SoftCard(Modifier.fillMaxWidth()) {
                         Text("轻点身上的动作", style = MaterialTheme.typography.titleMedium)
-                        Text("头、爪和尾巴各有反应。这里选择轻点躯干时的动作。双击打开互动菜单。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        Text("轻点腿会抬起那只爪子。这里选择轻点躯干时的动作。", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         GestureOptions(tap, listOf("pet" to "摸摸", "wave" to "站起来", "cuddle" to "抱抱")) { tap = it }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("识别轻抚动作", modifier = Modifier.weight(1f))
                             CreamSwitch(petting, { petting = it })
                         }
-                        Text("长按多久开始拖动", style = MaterialTheme.typography.titleMedium)
-                        Text("${hold.toInt()} 毫秒后可以拖动。" + if (prefs.locked) "请先在外观中解除位置锁定。" else "",
-                            style = MaterialTheme.typography.bodyMedium, color = colors.primary)
-                        Slider(hold, { hold = it.roundToInt().toFloat() },
-                            valueRange = PetPress.MIN_HOLD.toFloat()..PetPress.MAX_HOLD.toFloat(),
-                            steps = (PetPress.MAX_HOLD - PetPress.MIN_HOLD) / PetPress.HOLD_STEP - 1,
-                            modifier = Modifier.semantics { contentDescription = "长按拖动等待时间" })
+                        Text("按住小狗或贴边的脑袋", style = MaterialTheme.typography.titleMedium)
+                        Text(if (prefs.locked) "已锁定位置，请先在「外观与位置」中解锁。"
+                            else "按住 0.2 秒后拖动。移到边缘后向外推住 0.3 秒，就能贴边。",
+                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                        Text("原地按住 0.5 秒，出现麦克风后说话，松手发送。双击打开菜单，可关闭 10 秒自动贴边。",
+                            style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
                     SoftCard(Modifier.fillMaxWidth()) {
                         Text("默认出现位置", style = MaterialTheme.typography.titleMedium)
@@ -92,7 +88,6 @@ internal fun GestureSettingsDialog(onDismiss: () -> Unit) {
                     Button(onClick = {
                         prefs.tapAction = tap
                         prefs.pettingEnabled = petting
-                        prefs.dragHoldMs = hold.toInt()
                         prefs.defaultX = x
                         prefs.defaultY = y
                         context.message("互动方式已保存。")

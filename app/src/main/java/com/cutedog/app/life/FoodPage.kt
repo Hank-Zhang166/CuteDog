@@ -36,11 +36,7 @@ import kotlin.math.sin
 
 @Composable
 internal fun FoodPage(voice: VoiceAction? = null) {
-    val selected = when (LocalTime.now().hour) {
-        in 5..10 -> "早餐"
-        in 11..20 -> "正餐"
-        else -> "夜宵"
-    }
+    val selected = mealAt(LocalTime.now().hour)
     ChoicePage(food = true, examples = ChoiceBook(mealIdeas, selected), voice = voice as? ChoiceVoice)
 }
 

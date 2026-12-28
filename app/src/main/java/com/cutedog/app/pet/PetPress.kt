@@ -8,6 +8,15 @@ internal class PetPress(
     enum class Drag { PRESS, MOVE, DROP, CANCEL }
 
     val deadline = downAt + holdMs
+    val voiceAt = downAt + VOICE_MS
+    var voiceClaimed = false
+        private set
+
+    fun claimVoice(now: Long): Boolean {
+        if (now < voiceAt || moved || dragging || stroking || voiceClaimed) return false
+        voiceClaimed = true
+        return true
+    }
     var dragging = false
         private set
     var stroking = false
@@ -21,28 +30,22 @@ internal class PetPress(
     fun sample(rawX: Float, rawY: Float, time: Long) {
         dx = rawX - x
         dy = rawY - y
-        if (dragging || stroking) return
+        if (dragging || stroking || voiceClaimed) return
         val distanceSquared = dx * dx + dy * dy
         if (distanceSquared > slop * slop) moved = true
         if (time < deadline) {
             if (canStroke && moved) stroking = true
         } else if (canDrag) {
             // Once the hold has identified a drag, ignore only fingertip tremor.
-            val threshold = (slop * .25f).coerceAtLeast(1f)
+            val threshold = (slop * .65f).coerceAtLeast(1f)
             dragging = distanceSquared >= threshold * threshold
         }
     }
 
-    fun isTap(time: Long) = time < deadline && !moved && !dragging
+    fun isTap(time: Long) = time < deadline && !moved && !dragging && !voiceClaimed
 
     companion object {
-        const val MIN_HOLD = 150
-        const val DEFAULT_HOLD = 250
-        const val MAX_HOLD = 900
-        const val HOLD_STEP = 50
-
-        // Saving the old gesture dialog also wrote 450 when only the tap action changed.
-        fun holdTime(saved: Int?, legacy: Int): Int =
-            (saved ?: legacy.takeUnless { it == 450 } ?: DEFAULT_HOLD).coerceIn(MIN_HOLD, MAX_HOLD)
+        const val DRAG_MS = 200
+        const val VOICE_MS = 500L
     }
 }

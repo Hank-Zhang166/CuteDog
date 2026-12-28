@@ -66,7 +66,7 @@ private fun dayLabel(date: LocalDate, today: LocalDate) = when (date) {
 }
 
 @Composable
-private fun currentMinute(): Long {
+internal fun currentMinute(): Long {
     val now by produceState(initialValue = System.currentTimeMillis()) {
         while (true) {
             delay(60_000L - System.currentTimeMillis() % 60_000L)

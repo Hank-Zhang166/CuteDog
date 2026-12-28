@@ -3,9 +3,12 @@ package com.cutedog.app.life
 import java.io.Serializable
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+
+internal const val TRIP_PHOTO_COLUMNS = 3
 
 /** A spoken plan is a proposal. Opening one never mutates the itinerary. */
 internal data class TripDraft(
@@ -69,3 +72,16 @@ internal fun TripDraft.asStop(tripName: String, day: LocalDate) = TripStop(
 /** Prefer today's route, then the next trip, then the most recent past trip. */
 internal fun List<TripStop>.nearestTo(day: LocalDate): TripStop? =
     firstOrNull { !it.date.isBefore(day) } ?: lastOrNull()
+
+internal fun TripStop.inProgress(now: ZonedDateTime): Boolean {
+    if (start == null || end == null) return false
+    val time = now.toLocalDateTime()
+    return date.atTime(start) <= time && date.plusDays(if (crossesMidnight) 1L else 0L).atTime(end) > time
+}
+
+/** Rows returned by TripStore are chronological, with undated times last on each day. */
+internal fun List<TripStop>.homeStop(now: ZonedDateTime): TripStop? =
+    firstOrNull { it.inProgress(now) } ?: firstOrNull {
+        it.date > now.toLocalDate() || it.date == now.toLocalDate() &&
+            (it.start == null || it.start >= now.toLocalTime().withSecond(0).withNano(0))
+    }

@@ -127,7 +127,7 @@ class DailyInstrumentationTest {
             })
             assertEquals("Test crossed midnight; retry requires a fresh run, not accepting another day's claim", viewed.date, LocalDate.now().toString())
             val actual = dailyNotification()!!.notification
-            assertEquals("CuteDog · 给今天的你", actual.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
+            assertEquals("桌宠小助手 · 给今天的你", actual.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString())
             assertEquals(viewed.text, actual.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
             assertEquals(viewed.text, actual.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString())
             assertEquals(Notification.CATEGORY_RECOMMENDATION, actual.category)

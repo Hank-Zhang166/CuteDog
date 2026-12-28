@@ -11,33 +11,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import com.cutedog.app.life.TripStore
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import com.cutedog.app.life.nextScheduledStop
-import java.time.ZonedDateTime
 
 @Composable
-internal fun TravelTile(open: () -> Unit) {
-    val context = LocalContext.current
-    val tip by produceState("排好每一天，收好路线截图", context) {
-        value = withContext(Dispatchers.IO) {
-            val now = ZonedDateTime.now()
-            val stops = try { TripStore.get(context).list() }
-                catch (_: android.database.SQLException) { return@withContext "打开查看旅行计划" }
-            val next = stops.nextScheduledStop(now)
-                ?: stops.firstOrNull { it.start == null && it.date >= now.toLocalDate() }
-            when {
-                next != null -> "${next.date.monthValue} 月 ${next.date.dayOfMonth} 日  ·  ${next.place}"
-                stops.isNotEmpty() -> "翻翻足迹，计划下一程"
-                else -> "排好每一天，收好路线截图"
-            }
-        }
-    }
+internal fun TravelTile(hint: HomeHint?, open: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val pale = colors.surface.luminance() > .35f
     Row(Modifier.fillMaxWidth().creamCard(22.dp).testTag("life_trip").clickable(onClick = open)
@@ -48,7 +27,8 @@ internal fun TravelTile(open: () -> Unit) {
         TravelSuitcase(69.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text("旅行计划", style = MaterialTheme.typography.titleMedium)
-            Text(tip, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+            Text(hint?.label.orEmpty(), Modifier.testTag("hint_trip"), style = MaterialTheme.typography.bodySmall,
+                color = if (hint?.urgent == true) colors.primary else colors.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Canvas(Modifier.width(1.dp).height(52.dp)) {

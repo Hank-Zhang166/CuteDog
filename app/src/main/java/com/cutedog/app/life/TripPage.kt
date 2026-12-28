@@ -90,11 +90,14 @@ internal fun TripPage(action: VoiceAction? = null) {
     val next = remember(rows, followNext, opened) {
         if (followNext) rows.nextScheduledStop(opened) else null
     }
-    val anchor = next ?: rows.nearestTo(requestedDay ?: (action as? TripDraft)?.date ?: today)
+    val home = remember(action, selectedTrip, rows, opened) {
+        if (action == null && selectedTrip == null) rows.homeStop(opened) else null
+    }
+    val anchor = next ?: home ?: rows.nearestTo(requestedDay ?: (action as? TripDraft)?.date ?: today)
     val name = selectedTrip?.takeIf { trip -> rows.any { it.trip == trip } } ?: anchor?.trip ?: "我的旅行"
     val route = remember(rows, name) { rows.filter { it.trip == name } }
     val dates = remember(route) { route.map { it.date }.distinct() }
-    val day = requestedDay ?: selectedDay?.takeIf { it in dates } ?: next?.date ?: route.nearestTo(today)?.date ?: today
+    val day = requestedDay ?: selectedDay?.takeIf { it in dates } ?: next?.date ?: home?.date ?: route.nearestTo(today)?.date ?: today
     val shown = remember(route, day) { route.filter { it.date == day } }
     val otherTrips = remember(rows, day, name) {
         rows.filter { it.date == day && it.trip != name }.groupingBy { it.trip }.eachCount()
@@ -108,9 +111,10 @@ internal fun TripPage(action: VoiceAction? = null) {
         selectedDay = date
     }
     fun add(at: LocalDate) { editing = TripStop(trip = name, date = at, place = "") }
-    LaunchedEffect(name, day, next?.id) {
+    val highlighted = next ?: home
+    LaunchedEffect(name, day, highlighted?.id) {
         // The cover, date rail and day summary precede the first stop.
-        val index = shown.indexOfFirst { it.id == next?.id }
+        val index = shown.indexOfFirst { it.id == highlighted?.id }
         list.scrollToItem(if (index > 0) index + 3 else 0)
     }
 

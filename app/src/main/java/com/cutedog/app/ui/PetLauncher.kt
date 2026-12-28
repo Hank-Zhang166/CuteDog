@@ -57,9 +57,9 @@ internal fun rememberPetLauncher(onStarted: () -> Unit = {}): PetLauncher {
         else try {
             permission.launch(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")))
         } catch (_: ActivityNotFoundException) {
-            context.message("请在系统设置里为 CuteDog 开启悬浮窗权限。")
+            context.message("请在系统设置里为桌宠小助手开启悬浮窗权限。")
         } catch (_: SecurityException) {
-            context.message("请在系统设置里为 CuteDog 开启悬浮窗权限。")
+            context.message("请在系统设置里为桌宠小助手开启悬浮窗权限。")
         }
     }
 }

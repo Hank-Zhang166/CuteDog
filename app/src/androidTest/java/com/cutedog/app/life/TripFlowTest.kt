@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.width
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.cutedog.app.ui.CuteDogTheme
@@ -33,6 +34,8 @@ import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 import java.io.File
+import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.UUID
@@ -126,6 +129,8 @@ class TripFlowTest {
             compose.onNodeWithTag(stopTag).performScrollTo().assertIsDisplayed()
             // Scope to the saved card, never count previews in the outgoing editor.
             val onCard = hasAnyAncestor(hasTestTag(stopTag))
+            val rowWidth = compose.onNode(hasTestTag("trip_photos") and onCard, useUnmergedTree = true)
+                .getUnclippedBoundsInRoot().width.value
             for (number in 1..2) {
                 val photo = hasContentDescription("截图 $number") and onCard
                 compose.onNode(photo, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
@@ -134,7 +139,9 @@ class TripFlowTest {
                     compose.waitUntil(15_000) {
                         compose.onAllNodes(decoded, useUnmergedTree = true).fetchSemanticsNodes().size == 1
                     }
-                    compose.onNode(decoded, useUnmergedTree = true).assertIsDisplayed()
+                    val preview = compose.onNode(decoded, useUnmergedTree = true).assertIsDisplayed()
+                    val previewWidth = preview.getUnclippedBoundsInRoot().width.value
+                    assertEquals("Three thumbnails with two 7dp gaps", (rowWidth - 14f) / 3, previewWidth, 1f)
                 } catch (error: AssertionError) {
                     throw AssertionError("Saved photo $number: " +
                         compose.onNodeWithTag(stopTag, useUnmergedTree = true).printToString(), error)
@@ -143,7 +150,14 @@ class TripFlowTest {
             capture("itinerary")
             val fullHeight = exportFixture("trip-all", singleDay = false)
             val dayHeight = exportFixture("trip-day", singleDay = true)
-            assertTrue("A full trip should include the other days and both uncropped photos", fullHeight > dayHeight + 2800)
+            val plain = ByteArrayOutputStream()
+            runBlocking { renderTripPng(store, store.list().filter { it.trip == trip }, false, plain) }
+            val plainBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(plain.toByteArray(), 0, plain.size(), plainBounds)
+            // One row, 20 px top spacing, tallest image 800 × 2200 scaled to 268 × 737.
+            // A full-size image, cropped image or second vertical row changes this height.
+            assertEquals(plainBounds.outHeight + 20 + 737, fullHeight)
+            assertTrue("Trip must include both additional days", plainBounds.outHeight > dayHeight + 500)
             assertTrue("The header and both stops must remain in the text-only export", dayHeight > 850)
             compose.onNodeWithContentDescription("截图 1").performClick()
             awaitTag("trip_gallery")
@@ -157,9 +171,7 @@ class TripFlowTest {
             awaitTag("trip_stop_${stop.id}")
             compose.onNodeWithTag("trip_stop_${stop.id}").performClick()
             awaitTag("trip_save")
-            // The remove button's nearest scroll container is a horizontal LazyRow.
-            // Reveal the vertical section via the full-width button just below that row
-            // first. On short screens scrolling the child alone leaves it behind the footer.
+            // Reveal the grid above the sticky footer before pressing its remove control.
             compose.mainClock.advanceTimeBy(600)
             compose.waitForIdle()
             compose.onNodeWithTag("trip_attach").performScrollTo().assertIsDisplayed()
@@ -217,6 +229,16 @@ class TripFlowTest {
             assertEquals(1080, options.outWidth)
             val scaled = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = 4 })
             assertNotNull(scaled)
+            if (!singleDay) {
+                // Check for the ticket's dark teal body in column two alongside the map.
+                val image = requireNotNull(scaled)
+                val ticket = (125 until image.height).any { y ->
+                    val pixel = image.getPixel(122, y)
+                    Color.red(pixel) in 25..47 && Color.green(pixel) in 100..120 && Color.blue(pixel) in 93..113 &&
+                        image.getPixel(210, y) == Color.rgb(255, 254, 250)
+                }
+                assertTrue("Second attachment should be alongside the first", ticket)
+            }
             scaled?.recycle()
             return options.outHeight
         } finally { resolver.delete(item, null, null) }

@@ -24,6 +24,9 @@ internal class ItemStore private constructor(private val app: Context) :
     }
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
 
+    // The home page needs only the count. No private locations, names or photos.
+    fun count(): Long = android.database.DatabaseUtils.queryNumEntries(readableDatabase, "spots")
+
     fun list(): List<ItemSpot> {
         // Recover abandoned camera output and unsaved drafts after process death.
         val stale = System.currentTimeMillis() - 86_400_000L
