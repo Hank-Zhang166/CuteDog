@@ -671,10 +671,11 @@ class ReviewedPetDeviceTest {
                     }
                     val current = requireNotNull(snapshot())
                     val initial = growth.snapshot().interactions
-                    // At y=145 the idle alpha edge is x=103..105 across all 96 frames.
-                    // Leave room for the cheek to lean toward the first press before the second.
-                    val cheek = screenPoint(current,110/512f,145/512f)
-                    val outside = screenPoint(current,93/512f,145/512f)
+                    // The source edge at y=145 is x=103..105 before the runtime head tilt.
+                    // Straddle that edge with room for the bob during input dispatch. Use a
+                    // single InputDispatcher observation so a frame boundary cannot split it.
+                    val cheek = screenPoint(current,117/512f,145/512f)
+                    val outside = (cheek.first - 24f * current.getDouble("canvasSide").toFloat() / 512f) to cheek.second
                     assertTrue("The second press must be within the real device touch slop",
                         kotlin.math.hypot(cheek.first-outside.first,cheek.second-outside.second) <= ViewConfiguration.get(context).scaledTouchSlop)
                     for ((index,point) in listOf(cheek,outside).withIndex()) {
