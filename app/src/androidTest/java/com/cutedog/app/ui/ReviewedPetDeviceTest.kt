@@ -104,7 +104,7 @@ class ReviewedPetDeviceTest {
 
     private enum class InteractionScene {
         HOME, BODY_PARTS, DOUBLE_TAP_EDGE, DESKTOP_GESTURES, AUTO_PEEK, DESKTOP_DISMISSAL, DESKTOP_MICROPHONE,
-        DISPLAY_LAYER, DIRECT_VOICE, REST_DOCK,
+        DISPLAY_LAYER, DIRECT_VOICE, VOICE_COMMANDS, REST_DOCK,
     }
 
     @Test fun floatingDogHandlesTapMenuAndDueCheckboxWithHomeInForeground() = checkInteraction(InteractionScene.HOME)
@@ -118,6 +118,8 @@ class ReviewedPetDeviceTest {
     @Test fun desktopVoiceKeepsLauncherVisibleWhileRecording() = checkInteraction(InteractionScene.DESKTOP_MICROPHONE)
     @SdkSuppress(minSdkVersion = 35)
     @Test fun longPressSpeaksOnBodyAndOnHead() = checkInteraction(InteractionScene.DIRECT_VOICE)
+    @SdkSuppress(minSdkVersion = 35)
+    @Test fun longPressOpensAllSevenVoiceDrafts() = checkInteraction(InteractionScene.VOICE_COMMANDS)
     @SdkSuppress(minSdkVersion = 35)
     @Test fun overlayFollowsAppsAndPeeksAtScreenEdge() = checkInteraction(InteractionScene.DISPLAY_LAYER)
 
@@ -153,7 +155,8 @@ class ReviewedPetDeviceTest {
         val originalY = settings.yFraction
         val growth = GrowthStore(context)
         val growthPrefs = context.getSharedPreferences("pet_growth", 0)
-        val voice = if (scene in setOf(InteractionScene.DESKTOP_MICROPHONE, InteractionScene.DIRECT_VOICE)) OverlayVoiceTestFixture(context) else null
+        val voice = if (scene in setOf(InteractionScene.DESKTOP_MICROPHONE, InteractionScene.DIRECT_VOICE,
+            InteractionScene.VOICE_COMMANDS)) OverlayVoiceTestFixture(context) else null
         val originalGrowth = listOf("first_met", "last_interaction", "interactions").associateWith {
             if (growthPrefs.contains(it)) growthPrefs.getLong(it, 0) else null
         }
@@ -640,7 +643,7 @@ class ReviewedPetDeviceTest {
             shell("appops set $pkg SYSTEM_ALERT_WINDOW allow")
             prefs.edit().putBoolean("completed", true).commit()
             settings.locked = true
-            settings.autoPeek = true
+            settings.autoPeek = scene != InteractionScene.VOICE_COMMANDS
             if (voice != null) {
                 voice.install()
                 OverlayVoiceController.clientForDeviceTest = voice.client
@@ -810,7 +813,7 @@ class ReviewedPetDeviceTest {
                 automation.waitForIdle(250, 5000)
                 val launcher = requireNotNull(foregroundActivity())
                 assertTrue("Expected Launcher beneath the overlay: $launcher", launcher.contains("launcher", ignoreCase = true))
-                if (voice != null && scene == InteractionScene.DIRECT_VOICE) {
+                if (voice != null && scene != InteractionScene.DESKTOP_MICROPHONE) {
                     fun speak(x: Float, y: Float, head: Boolean) {
                         val frames = voice.frames.get()
                         val commits = voice.commits.get()
@@ -826,7 +829,7 @@ class ReviewedPetDeviceTest {
                             assertEquals(launcher, foregroundActivity())
                             assertEquals(commits, voice.commits.get())
                             assertNull(namedMenuWindow())
-                            capture(if (head) "voice-on-head" else "voice-on-body")
+                            if (!voice.demoCommand) capture(if (head) "voice-on-head" else "voice-on-body")
                         } finally {
                             sendTouch(MotionEvent.ACTION_UP, down, x, y, false)
                         }
@@ -834,6 +837,32 @@ class ReviewedPetDeviceTest {
                             voice.commits.get() == commits + 1 && !voice.hasRecording() &&
                                 namedMenuWindow("CuteDog voice recording") == null
                         }
+                    }
+                    if (scene == InteractionScene.VOICE_COMMANDS) {
+                        val drafts = listOf(
+                            "明晚五点开会，明天九点提醒我" to "确认语音备忘录",
+                            "记录今天经期开始，有点腰酸" to "确认经期记录",
+                            "记一下妈妈的生日是六月八号" to "确认纪念日",
+                            "记一下护照放在衣柜第二层" to "确认物品位置",
+                            "把雨衣加入旅行清单" to "添加物品",
+                            "把牛肉面加入正餐" to "添加美食",
+                            "记个行程，明天下午两点到三点半，坐地铁去植物园，备注西门入园" to "确认语音行程"
+                        )
+                        voice.demoCommand = true
+                        for ((command, heading) in drafts) {
+                            voice.command = command
+                            val (x, y) = bodyPoint(awaitDogInput())
+                            speak(x, y, false)
+                            await("Missing voice draft: $heading", 10_000) {
+                                label(heading) != null && namedMenuWindow() == null
+                            }
+                            shell("input keyevent KEYCODE_HOME")
+                            await("Did not return to desktop after $heading", 8000) {
+                                foregroundActivity() == launcher && label(heading) == null
+                            }
+                        }
+                        assertEquals(drafts.map { it.first }, voice.recordedCommands())
+                        return@use
                     }
                     val (x, y) = bodyPoint()
                     speak(x, y, false)

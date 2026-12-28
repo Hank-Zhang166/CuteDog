@@ -18,10 +18,21 @@ internal data class TripDraft(
     val end: LocalTime? = null,
     val transport: String = "",
     val notes: String = "",
-    val trip: String = ""
+    val trip: String = "",
+    val category: TripKind? = null
 ) : VoiceAction {
     override val page = "trip"
 }
+
+internal data class TripPlanDraft(
+    val name: String, val start: LocalDate? = null, val end: LocalDate? = null
+) : VoiceAction {
+    override val page = "trip"
+}
+
+/** An explicitly named stop must never silently fall back to the nearest plan. */
+internal fun TripDraft.missingTarget(selected: String, names: List<String>): Boolean =
+    trip.isNotBlank() && selected.trim() !in names
 
 internal data class TripQuery(val day: LocalDate? = null) : VoiceAction {
     override val page = "trip"
@@ -97,7 +108,8 @@ internal data class TripStop(
 
 internal fun TripDraft.asStop(tripName: String, day: LocalDate) = TripStop(
     trip = trip.ifBlank { tripName }, date = date ?: day, place = place,
-    start = start, end = end, transport = transport, notes = notes
+    start = start, end = end, transport = transport, notes = notes,
+    category = category ?: TripKind.suggest(place)
 )
 
 /** Prefer today's route, then the next trip, then the most recent past trip. */

@@ -109,7 +109,7 @@ internal class TripStore private constructor(private val app: Context) :
         }
     }
 
-    fun save(stop: TripStop): Long {
+    fun save(stop: TripStop, requireExisting: Boolean = false): Long {
         val row = stop.validated()
         val values = ContentValues().apply {
             put("trip", row.trip)
@@ -124,7 +124,9 @@ internal class TripStore private constructor(private val app: Context) :
         }
         return writableDatabase.transaction {
             val day = row.date.toEpochDay()
-            execSQL("INSERT OR IGNORE INTO plan(name,first_day,last_day) VALUES(?,?,?)", arrayOf<Any>(row.trip, day, day))
+            if (requireExisting) {
+                rawQuery("SELECT 1 FROM plan WHERE name=?", arrayOf(row.trip)).use { check(it.moveToFirst()) }
+            } else execSQL("INSERT OR IGNORE INTO plan(name,first_day,last_day) VALUES(?,?,?)", arrayOf<Any>(row.trip, day, day))
             execSQL("UPDATE plan SET first_day=MIN(first_day,?),last_day=MAX(last_day,?) WHERE name=?",
                 arrayOf<Any>(day, day, row.trip))
             val id = if (row.id == 0L) insertOrThrow("stop", null, values) else {

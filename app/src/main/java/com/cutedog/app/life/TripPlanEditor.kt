@@ -63,12 +63,12 @@ internal fun TripTextField(
 @Composable
 internal fun PlanEditor(
     previous: TripPlan?, plans: List<TripPlan>, stops: List<TripStop>, store: TripStore,
-    close: () -> Unit, saved: (TripPlan?) -> Unit
+    draft: TripPlanDraft?, close: () -> Unit, saved: (TripPlan?) -> Unit
 ) {
-    var title by rememberSaveable { mutableStateOf(previous?.name.orEmpty()) }
-    var start by rememberSaveable { mutableStateOf(previous?.start) }
-    var end by rememberSaveable { mutableStateOf(previous?.end) }
-    var choosingEnd by rememberSaveable { mutableStateOf(false) }
+    var title by rememberSaveable { mutableStateOf((previous?.name ?: draft?.name).orEmpty()) }
+    var start by rememberSaveable { mutableStateOf(previous?.start ?: draft?.start) }
+    var end by rememberSaveable { mutableStateOf(previous?.end ?: draft?.end) }
+    var choosingEnd by rememberSaveable { mutableStateOf(start != null && end == null) }
     var removing by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -115,7 +115,7 @@ internal fun PlanEditor(
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (previous == null) "新建旅行" else "编辑旅行",
+                    Text(if (draft != null) "确认语音旅行" else if (previous == null) "新建旅行" else "编辑旅行",
                         modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = close, enabled = !busy) { Text("取消") }
                 }

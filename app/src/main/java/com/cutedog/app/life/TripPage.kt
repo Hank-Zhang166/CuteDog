@@ -57,7 +57,8 @@ internal fun TripPage(action: VoiceAction? = null) {
     var review by rememberSaveable { mutableStateOf(action is TripDraft) }
     var editing by rememberSaveable { mutableStateOf<TripStop?>(null) }
     var changing by rememberSaveable { mutableStateOf<TripPlan?>(null) }
-    var creating by rememberSaveable { mutableStateOf(false) }
+    var planDraft by rememberSaveable { mutableStateOf(action as? TripPlanDraft) }
+    var creating by rememberSaveable { mutableStateOf(action is TripPlanDraft) }
     var managing by rememberSaveable { mutableStateOf(false) }
     var exporting by rememberSaveable { mutableStateOf(false) }
     var stops by remember { mutableStateOf<List<TripStop>?>(null) }
@@ -210,18 +211,20 @@ internal fun TripPage(action: VoiceAction? = null) {
         })
     if (creating || changing != null) {
         val previous = changing
-        PlanEditor(previous, plans, rows.filter { it.trip == previous?.name }, store,
-            close = { creating = false; changing = null },
+        PlanEditor(previous, plans, rows.filter { it.trip == previous?.name }, store, planDraft,
+            close = { creating = false; changing = null; planDraft = null },
             saved = { result ->
                 creating = false
+                planDraft = null
                 changing = null
                 select(result?.name, result?.let { if (day in it.start..it.end) day else it.start })
                 revision++
             })
     }
-    val proposal = if (review) (action as? TripDraft)?.asStop(name, day) else editing
+    val spoken = if (review) action as? TripDraft else null
+    val proposal = spoken?.asStop(name, if (spoken.trip.isNotBlank() && name != spoken.trip) today else day) ?: editing
     proposal?.let { stop ->
-        TripEditor(store, stop, plans, review) { changed, result ->
+        TripEditor(store, stop, plans, spoken) { changed, result ->
             review = false
             editing = null
             if (changed) {

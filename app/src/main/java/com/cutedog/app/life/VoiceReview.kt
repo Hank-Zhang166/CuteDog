@@ -2,7 +2,10 @@ package com.cutedog.app.life
 
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.widget.Toast
 import androidx.annotation.MainThread
 import com.cutedog.app.MainActivity
 import com.cutedog.app.PetChatActivity
@@ -88,7 +91,20 @@ internal data class VoiceReview(val action: VoiceAction, val id: String = UUID.r
                     !recorded -> "本次指令未能写入聊天记录。"
                     else -> "正在打开对应工具。若未自动弹出，可到「陪伴」点「查看指令」。"
                 })
-                if (!open(context, action)) status(if (recorded) "请到「陪伴」点「查看指令」。" else "未能打开对应工具，请重试。")
+                val fallback = if (recorded) "请到「陪伴」点「查看指令」。" else "未能打开对应工具，请重试。"
+                val fromOverlay = context === context.applicationContext
+                fun showFallback() = Toast.makeText(context, fallback, Toast.LENGTH_LONG).show()
+                if (!open(context, action)) {
+                    status(fallback)
+                    if (fromOverlay) showFallback()
+                } else if (fromOverlay) {
+                    // Some launchers silently block background starts. Only show a generic
+                    // hint if MainActivity has not consumed this exact one-time request.
+                    val requestId = pending?.id ?: return@withContext
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        if (pending?.id == requestId) showFallback()
+                    }, 2500)
+                }
             }
             return true
         }

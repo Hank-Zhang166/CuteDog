@@ -84,4 +84,36 @@ class TripBookTest {
         assertTrue(runCatching { sites.copy(subplaces = List(51) { "站点" }).validated() }.isFailure)
         assertTrue(stop.validated().subplaces.isEmpty())
     }
+
+    @Test fun voiceCreatesANamedArchiveAndCanUseAShortReturnDate() {
+        val now = day.atStartOfDay(ZoneId.of("Asia/Shanghai"))
+        assertEquals(TripPlanDraft("厦门之行", LocalDate.of(2028, 5, 1), LocalDate.of(2028, 5, 3)),
+            parseVoiceAction("糯米，帮我新建旅行计划，叫厦门之行，五月一号到三号。", now))
+        assertEquals(TripPlanDraft("厦门之行", day.plusDays(1), day.plusDays(2)),
+            parseVoiceAction("新建旅行计划，叫厦门之行，明天到后天", now))
+        assertEquals(TripPlanDraft("西双版纳之行"), parseVoiceAction("创建旅行档案，西双版纳之行", now))
+        assertEquals(TripPlanDraft("元旦", LocalDate.of(2028,12,31), LocalDate.of(2029,1,2)),
+            parseVoiceAction("新建旅行计划元旦，12月31日到1月2日", now))
+        assertTrue(parseVoiceAction("新建行程，明天下午三点去植物园", now) is TripDraft)
+    }
+
+    @Test fun voiceTargetsTheSpokenArchiveAndRespectsTheExplicitKind() {
+        val now = day.atStartOfDay(ZoneId.of("Asia/Shanghai"))
+        val draft = parseVoiceAction("给厦门之行添加一站，明天中午十二点，午餐，海景酒店", now) as TripDraft
+        assertEquals("厦门之行", draft.trip)
+        assertTrue(draft.missingTarget(draft.trip, listOf("厦门周末")))
+        assertFalse(draft.missingTarget("厦门周末", listOf("厦门周末")))
+        val stop = draft.asStop("最近的旅行", day)
+        assertEquals("厦门之行", stop.trip)
+        assertEquals("海景酒店", stop.place)
+        assertEquals(TripKind.FOOD, stop.category)
+        assertEquals(LocalTime.NOON, stop.start)
+        assertEquals(day.plusDays(1), stop.date)
+        val stay = parseVoiceAction("给厦门之行加一站，住宿，海边小屋", now) as TripDraft
+        assertEquals(TripKind.STAY, stay.category)
+        assertEquals("海边小屋", stay.place)
+        val generic = parseVoiceAction("给旅行计划加一站，明天去植物园", now) as TripDraft
+        assertEquals("", generic.trip)
+        assertFalse(generic.missingTarget("", emptyList()))
+    }
 }

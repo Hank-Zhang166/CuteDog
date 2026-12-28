@@ -193,7 +193,7 @@ internal fun VoiceExamples(close: () -> Unit) {
         LifeSection.ITEMS to "记住护照放在衣柜第二层\n护照放哪了",
         LifeSection.CHECKLIST to "把护照加入旅行清单\n勾选旅行清单里的雨伞",
         LifeSection.FOOD to "把牛肉面加入正餐\n今天中午我吃什么嘛？",
-        LifeSection.TRIP to "记个行程，明天下午两点到三点半，坐地铁去植物园，备注西门入园\n下一站去哪？"
+        LifeSection.TRIP to "新建旅行计划，叫厦门之行，明天到后天\n给厦门之行添加一站，明天中午十二点，午餐，沙茶面馆\n记个行程，明天下午两点到三点半，坐地铁去植物园，备注西门入园\n下一站去哪？"
     )
     AlertDialog(onDismissRequest = close, title = { Text("试着这样说") },
         text = {

@@ -17,8 +17,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.cutedog.app.MainActivity
 import com.cutedog.app.chat.ChatRepository
 import com.cutedog.app.data.ReminderRepository
+import com.cutedog.app.life.ChoiceBook
 import com.cutedog.app.life.DateBook
+import com.cutedog.app.life.DateKind
 import com.cutedog.app.life.ItemStore
+import com.cutedog.app.life.TripKind
+import com.cutedog.app.life.TripPlan
 import com.cutedog.app.life.TripStore
 import com.cutedog.app.life.TripStop
 import com.cutedog.app.life.VoiceReview
@@ -437,6 +441,119 @@ class ProductFlowsTest {
             assertTrue(choices.contains("menus"))
         } finally {
             choices.edit().remove("menus").apply()
+        }
+    }
+
+    @Test fun acceptedVoiceDraftsPersistAllSevenTools() {
+        val dates = DateBook(context)
+        val items = ItemStore.get(context)
+        val trips = TripStore.get(context)
+        val choices = context.getSharedPreferences("daily_choices", 0)
+        val repo = ReminderRepository(context)
+        assumeTrue("Use an empty daily library on the disposable emulator",
+            dates.cycles.isEmpty() && dates.marks.isEmpty() && !dates.gentleReminder &&
+                items.list().isEmpty() && choices.all.isEmpty() && trips.plans().isEmpty() &&
+                trips.list().isEmpty() && repo.list().isEmpty())
+        val today = java.time.LocalDate.now()
+        val tomorrow = today.plusDays(1)
+        val alarm = tomorrow.atTime(9, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val checks = linkedMapOf<String, () -> Boolean>()
+        fun containsOnce(key: String, group: String, value: String): Boolean {
+            val book = ChoiceBook.decode(choices.getString(key, null) ?: return false)
+            return book.groups.singleOrNull { it.name == group }?.items?.count { it == value } == 1
+        }
+        fun accept(text: String, title: String, button: SemanticsMatcher, saved: () -> Boolean) {
+            speak(text, title)
+            compose.mainClock.advanceTimeBy(500)
+            compose.waitForIdle()
+            assertFalse("Saved before confirmation: $text", saved())
+            compose.onNode(button).assertIsDisplayed().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().isEmpty() }
+            assertTrue("Incorrect or missing record: $text", saved())
+            checks[text] = saved
+        }
+        try {
+            accept("明晚五点开会，明天九点提醒我", "确认语音备忘录", hasTestTag("reminder_save")) {
+                repo.list().singleOrNull()?.let { it.dueAt == alarm && "17:00 开会" in it.title } == true
+            }
+            accept("记录今天经期开始，有点腰酸", "确认经期记录", hasText("保存")) {
+                DateBook(context).cycles.singleOrNull()?.let {
+                    it.start == today && it.end == null && it.feeling == "有点腰酸"
+                } == true
+            }
+            accept("记一下妈妈的生日是六月八号", "确认纪念日", hasText("保存")) {
+                DateBook(context).marks.singleOrNull()?.let {
+                    it.title == "妈妈的生日" && it.kind == DateKind.BIRTHDAY &&
+                        it.date.monthValue == 6 && it.date.dayOfMonth == 8
+                } == true
+            }
+            accept("记一下护照放在衣柜第二层", "确认物品位置", hasText("保存位置")) {
+                items.list().singleOrNull()?.let { it.name == "护照" && it.place == "衣柜第二层" } == true
+            }
+            accept("把雨衣加入旅行清单", "确认保存", hasText("确认保存")) {
+                containsOnce("bags", "旅行", "雨衣")
+            }
+            accept("把牛肉面加入正餐", "确认保存", hasText("确认保存")) {
+                containsOnce("menus", "正餐", "牛肉面")
+            }
+            accept("记个行程，明天下午两点到三点半，坐地铁去植物园，备注西门入园", "确认语音行程", hasTestTag("trip_save")) {
+                trips.list().singleOrNull()?.let {
+                    it.date == tomorrow && it.place == "植物园" && it.transport == "坐地铁" &&
+                        it.start == java.time.LocalTime.of(14, 0) && it.end == java.time.LocalTime.of(15, 30) &&
+                        it.notes == "西门入园" && trips.plans().any { plan -> plan.name == it.trip && tomorrow in plan.start..plan.end }
+                } == true
+            }
+            compose.activityRule.scenario.recreate()
+            compose.waitForIdle()
+            checks.forEach { (text, saved) -> assertTrue("Record changed after recreation: $text", saved()) }
+        } finally {
+            repo.list().filter { it.dueAt == alarm && "17:00 开会" in it.title }.forEach {
+                repo.delete(it.id)
+                ReminderScheduler(context).cancel(it.id)
+            }
+            dates.cycles = dates.cycles.filterNot { it.start == today && it.feeling == "有点腰酸" }
+            dates.marks = dates.marks.filterNot { it.title == "妈妈的生日" }
+            items.list().filter { it.name == "护照" && it.place == "衣柜第二层" }.forEach { items.delete(it.id) }
+            choices.edit().remove("bags").remove("menus").apply()
+            trips.list().filter { it.place == "植物园" && it.notes == "西门入园" }.forEach { trips.deleteTrip(it.trip) }
+        }
+    }
+
+    @Test fun spokenTripPlanThenLunchStayInTheNamedArchive() {
+        val store = TripStore.get(context)
+        assumeTrue("Use an empty travel library", store.plans().isEmpty() && store.list().isEmpty())
+        val start = java.time.LocalDate.of(java.time.LocalDate.now().year, 5, 1)
+        val plan = TripPlan("厦门之行", start, start.plusDays(2))
+        fun confirm(tag: String) {
+            compose.mainClock.advanceTimeBy(500)
+            compose.waitForIdle()
+            compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
+            compose.waitUntil(10_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
+        }
+        try {
+            speak("新建旅行计划，叫厦门之行，五月一号到三号", "确认语音旅行")
+            compose.onNodeWithTag("trip_plan_name").assertTextContains(plan.name)
+            assertTrue(store.plans().isEmpty() && store.list().isEmpty())
+            confirm("trip_plan_save")
+            assertEquals(listOf(plan), store.plans())
+
+            speak("给厦门之行添加一站，五月二号中午十二点，午餐，沙茶面馆", "确认语音行程")
+            compose.onNodeWithTag("trip_name").assertTextContains(plan.name)
+            compose.onNodeWithTag("trip_place").assertTextContains("沙茶面馆")
+            compose.onNodeWithTag("trip_kind_FOOD").assertIsSelected()
+            assertTrue(store.list().isEmpty())
+            confirm("trip_save")
+            assertEquals(listOf(plan), store.plans())
+            val lunch = store.list().single()
+            assertEquals(plan.name, lunch.trip)
+            assertEquals(start.plusDays(1), lunch.date)
+            assertEquals(java.time.LocalTime.NOON, lunch.start)
+            assertEquals(TripKind.FOOD, lunch.category)
+            assertEquals("沙茶面馆", lunch.place)
+        } finally {
+            store.deleteTrip(plan.name)
         }
     }
 

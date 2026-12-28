@@ -22,9 +22,10 @@ internal class OverlayVoiceTestFixture(private val app: Context) : AutoCloseable
     private val audio = app.getSystemService(AudioManager::class.java)
     private val history = ChatRepository(app)
     private var originalIds = emptySet<Long>()
+    private val sentCommands = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var installed = false
     private val question = "糯米，听得见吗？"
-    val command = "明天九点提醒我要在明晚5点开会"
+    @Volatile var command = "明天九点提醒我要在明晚5点开会"
     @Volatile var demoCommand = false
     val answer = "听得见，我在这里呀！"
     val frames = AtomicInteger()
@@ -56,6 +57,7 @@ internal class OverlayVoiceTestFixture(private val app: Context) : AutoCloseable
                     "input_audio_buffer.commit" -> {
                         commits.incrementAndGet()
                         if (demoCommand) {
+                            sentCommands.add(command)
                             deliver("response.output_text.done", "text", "不应保存这条服务器回复")
                             deliver("conversation.item.input_audio_transcription.completed", "transcript", command)
                             return true // A local command must not wait for audio or response.done.
@@ -98,6 +100,9 @@ internal class OverlayVoiceTestFixture(private val app: Context) : AutoCloseable
     fun hasSavedTurn(): Boolean = history.messages().filter { it.id !in originalIds && it.voice }
         .map { it.content } == listOf(question, answer)
 
+    fun recordedCommands() = history.messages().filter { it.id !in originalIds && it.voice && it.localCommand }
+        .map { it.content }
+
     fun hasOneCommand(): Boolean {
         val rows = history.messages().filter { it.id !in originalIds }
         return rows.map { it.content } == listOf(question, answer, command) && rows.last().localCommand
@@ -106,7 +111,7 @@ internal class OverlayVoiceTestFixture(private val app: Context) : AutoCloseable
     override fun close() {
         if (!installed) return
         settings.clear()
-        history.messages().filter { it.id !in originalIds && it.content in listOf(question, answer, command) }
+        history.messages().filter { it.id !in originalIds && (it.content in listOf(question, answer) || it.content in sentCommands) }
             .forEach { history.deleteMessage(it.id) }
     }
 }

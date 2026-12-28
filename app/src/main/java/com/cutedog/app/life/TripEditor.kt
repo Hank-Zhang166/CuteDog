@@ -36,12 +36,13 @@ private enum class Pick { DAY, START, END }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TripEditor(
-    store: TripStore, original: TripStop, plans: List<TripPlan>, review: Boolean,
+    store: TripStore, original: TripStop, plans: List<TripPlan>, voice: TripDraft?,
     close: (changed: Boolean, saved: TripStop?) -> Unit
 ) {
     val names = remember(plans) { plans.map { it.name } }
     var moving by rememberSaveable { mutableStateOf<TripKind?>(null) }
     var row by rememberSaveable { mutableStateOf(original) }
+    val missingTarget = voice?.missingTarget(row.trip, names) == true
     var picking by rememberSaveable { mutableStateOf<Pick?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -59,6 +60,7 @@ internal fun TripEditor(
         if (busy) return
         if (save) {
             error = when {
+                missingTarget -> "请先选择已有旅行"
                 row.place.isBlank() -> "先写下地点或店名"
                 row.trip.isBlank() -> "给这趟旅行起个名字吧"
                 row.end != null && row.start == null -> "请先选择开始时间"
@@ -74,7 +76,7 @@ internal fun TripEditor(
             try {
                 val result = withContext(Dispatchers.IO) {
                     when {
-                        save -> row.validated().let { it.copy(id = store.save(it)) }
+                        save -> row.validated().let { it.copy(id = store.save(it, requireExisting = !voice?.trip.isNullOrBlank())) }
                         delete -> { store.delete(original.id, row.photos - original.photos.toSet()); null }
                         else -> { store.discardDrafts(row.photos - original.photos.toSet()); null }
                     }
@@ -123,7 +125,7 @@ internal fun TripEditor(
                     .background(colors.secondary.copy(alpha = .30f), RoundedCornerShape(4.dp)))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(when {
-                        review -> "确认语音行程"
+                        voice != null -> "确认语音行程"
                         original.id > 0 -> "编辑这一站"
                         original.trip.isBlank() -> "新建旅行"
                         else -> "添加一站"
@@ -192,13 +194,20 @@ internal fun TripEditor(
                     DropdownMenu(expanded = nameMenu, onDismissRequest = { nameMenu = false }) {
                         names.forEach { trip ->
                             DropdownMenuItem(text = { Text(trip) }, onClick = {
-                                update(row.copy(trip = trip))
+                                val target = plans.first { it.name == trip }
+                                val date = if (missingTarget && voice?.date == null && row.date == original.date)
+                                    row.date.coerceIn(target.start, target.end) else row.date
+                                update(row.copy(trip = trip, date = date))
                                 nameMenu = false
                             })
                         }
                     }
                 }
-                if (original.id > 0 && original.trip != row.trip.trim()) {
+                if (missingTarget) {
+                    Text(if (names.isEmpty()) "未找到这趟旅行，请先到「我的旅行」新建档案。"
+                        else "未找到同名旅行，请点「选择旅行」确认要加入哪一趟。",
+                        style = MaterialTheme.typography.bodyMedium, color = colors.error)
+                } else if (original.id > 0 && original.trip != row.trip.trim()) {
                     Text("保存后仅这一站会移至新旅行。整趟改名请到「我的旅行」。",
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                 } else if (original.trip.isBlank() && row.trip.trim() in names) {
@@ -276,7 +285,7 @@ internal fun TripEditor(
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = colors.error, style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(bottom = 6.dp)) }
-                TripPrimary("保存行程", Modifier.fillMaxWidth().testTag("trip_save"), !busy) {
+                TripPrimary("保存行程", Modifier.fillMaxWidth().testTag("trip_save"), !busy && !missingTarget) {
                     focus.clearFocus(); finish(save = true)
                 }
             }

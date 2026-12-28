@@ -36,6 +36,41 @@ private fun planDate(word: String, today: LocalDate): LocalDate? {
     return if (month.isValidDay(day)) month.atDay(day) else null
 }
 
+private val archivePrefix = Regex(
+    """^(?:新建|创建|建立|新增)(?:一?[个份趟])?(?:旅行计划|旅游计划|旅行档案|行程档案|旅行|行程)[,:、。]*(?:名字(?:是|叫)|命名为|叫做?|名为)?[,:、。]*"""
+)
+private val planOnly = Regex(PLAN)
+private val namedStop = Regex(
+    """^(?:给|往|向|为|在)(?:我的)?(?:旅行计划|旅行档案)?[,:、。]*(.{1,40}?)(?:里|中)?[,:、。]*(?:添加|新增|加|安排)(?:一站(?:行程)?|一条行程|一个站点)[,:、。]*(.*)$"""
+)
+private val explicitKind = Regex("""^(?:分类(?:是|为)?|类别(?:是|为)?)?[,:、。]*(游玩|早午晚饭|早餐|午餐|晚餐|早饭|午饭|晚饭|通勤|住宿)[,:、。]*""")
+private val tripRange = Regex("""($TRIP_DAY)(?:到|至|—|~|-)($TRIP_DAY)""")
+
+private fun String.travelName() = trim(',', ':', '、', '。', '“', '”', '「', '」', '《', '》', '"', ' ')
+
+private fun archiveProposal(line: String, today: LocalDate): TripPlanDraft? {
+    val prefix = archivePrefix.find(line) ?: return null
+    val raw = line.drop(prefix.value.length).removeSuffix("吧")
+    val range = tripRange.find(raw)
+    val name = (if (range == null) raw else raw.removeRange(range.range)).travelName()
+    // Keep a normal dated/timed stop in the existing stop editor.
+    if (name.length > 40 || tripClock.containsMatchIn(name) || dayWord.containsMatchIn(name) ||
+        name.startsWith("去") || name.startsWith("到") || name.startsWith("加一站") ||
+        name.endsWith("吗") || name.contains(',')) return null
+    val from = range?.let { planDate(it.groupValues[1], today) }
+    val to = if (range != null && from != null) {
+        val word = range.groupValues[2]
+        val candidate = if (monthDay.matches(word)) planDate(word, from) else planDate(word, today)
+        when {
+            candidate == null -> null
+            candidate >= from -> candidate
+            "月" in word && "年" !in word -> candidate.plusYears(1).takeIf { it >= from }
+            else -> null
+        }
+    } else null
+    return TripPlanDraft(name, from, to)
+}
+
 /** Only an explicit itinerary request can propose a stop. All fields stay editable until Save. */
 internal fun parseTripVoice(text: String, today: LocalDate): VoiceAction? {
     val line = text.replace(Regex("""(?<![A-Za-z])\s+|\s+(?![A-Za-z])"""), "")
@@ -50,12 +85,16 @@ internal fun parseTripVoice(text: String, today: LocalDate): VoiceAction? {
         val day = if (word.isEmpty()) today else planDate(word, today) ?: return null
         return TripQuery(day)
     }
+    archiveProposal(line, today)?.let { return it }
+    val named = namedStop.matchEntire(line)?.takeUnless { planOnly.matches(it.groupValues[1]) }
+    val trip = named?.groupValues?.get(1)?.travelName().orEmpty()
     val body = when {
+        named != null -> named.groupValues[2]
         planPrefix.containsMatchIn(line) -> line.replaceFirst(planPrefix, "")
         planSuffix.containsMatchIn(line) -> line.removePrefix("把").replace(planSuffix, "")
         else -> return null
     }
-    if (body.isEmpty()) return OpenPage("trip")
+    if (body.isEmpty() && trip.isBlank()) return OpenPage("trip")
     if (body.endsWith("吗") || body.startsWith("怎么") || body.startsWith("不")) return null
     val parts = body.split(noteWord, limit = 2)
     var destination = parts.first()
@@ -80,8 +119,17 @@ internal fun parseTripVoice(text: String, today: LocalDate): VoiceAction? {
     }
     val transport = commute.find(destination)?.value.orEmpty()
     if (transport.isNotEmpty()) destination = destination.replaceFirst(transport, "")
-    val place = destination.replaceFirst(toPlace, "").trim(',', '。', ';', '、').removeSuffix("吧")
-    return TripDraft(place, date, start, end, transport, parts.getOrNull(1).orEmpty())
+    val cleaned = destination.replaceFirst(toPlace, "").trim(',', '。', ';', '、').removeSuffix("吧")
+    val kind = explicitKind.find(cleaned)
+    val category = when (kind?.groupValues?.get(1)) {
+        null -> null
+        "游玩" -> TripKind.VISIT
+        "通勤" -> TripKind.TRANSIT
+        "住宿" -> TripKind.STAY
+        else -> TripKind.FOOD
+    }
+    val place = if (kind == null) cleaned else cleaned.drop(kind.value.length).replaceFirst(toPlace, "")
+    return TripDraft(place, date, start, end, transport, parts.getOrNull(1).orEmpty(), trip, category)
 }
 
 private fun MatchResult.toClock(fallback: String): LocalTime? {
