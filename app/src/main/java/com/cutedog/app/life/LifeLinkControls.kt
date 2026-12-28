@@ -50,7 +50,7 @@ internal fun TravelPacking(plan: TripPlan, stops: List<TripStop>, close: () -> U
     }
     val group = book.groups.find { it.name == listName }
     val suggestions = remember(plan, stops, group) { plan.packingIdeasFor(stops) - group?.items.orEmpty().toSet() }
-    var excluded by rememberSaveable(plan.name) { mutableStateOf(arrayListOf<String>()) }
+    var excluded by rememberSaveable(plan.name) { mutableStateOf(listOf<String>()) }
     val chosen = suggestions.filterNot { it in excluded }
     fun showBag() {
         close()
@@ -75,7 +75,7 @@ internal fun TravelPacking(plan: TripPlan, stops: List<TripStop>, close: () -> U
                     items(suggestions, key = { it }) { item ->
                         val included = item !in excluded
                         Row(Modifier.fillMaxWidth().toggleable(included, role = Role.Checkbox, onValueChange = { add ->
-                            excluded = ArrayList(if (add) excluded - item else excluded + item)
+                            excluded = if (add) excluded - item else excluded + item
                         }).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(included, onCheckedChange = null)
                             Spacer(Modifier.width(12.dp))

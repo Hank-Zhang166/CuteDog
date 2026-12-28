@@ -395,6 +395,7 @@ private fun TripStopCard(
                         .padding(horizontal = 9.dp, vertical = 4.dp))
                 Text(if (isNext) "下一站" else "第 ${index+1} 站", style = MaterialTheme.typography.labelMedium,
                     color = c.secondary, modifier = Modifier.weight(1f))
+                LinkedReminder("设提醒", "stop_remind_${stop.id}", stop::reminderDraft)
                 MemoGlyph(MemoIcon.NEXT, 15.dp, c.secondary)
             }
             Text(stop.place, style = MaterialTheme.typography.titleLarge)
@@ -405,7 +406,6 @@ private fun TripStopCard(
             if (stop.notes.isNotBlank()) Text(stop.notes, color = c.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
             if (stop.photos.isNotEmpty()) TripPhotos(store, stop.photos)
-            LinkedReminder("设提醒", "stop_remind_${stop.id}", stop::reminderDraft)
         }
     }
 }

@@ -237,7 +237,10 @@ class TripFlowTest {
             awaitTag("trip_stop_$nextId")
             compose.onNodeWithTag("trip_day_$start").performClick()
             awaitTag("trip_stop_${stop.id}")
-            compose.onNodeWithTag("trip_stop_${stop.id}").performClick()
+            // The centre of a tall card can be a photo. Tap the place name
+            // after changing days so we test the edit hit area, not the gallery.
+            compose.onNode(hasText(stop.place) and onCard, useUnmergedTree = true)
+                .performScrollTo().assertIsDisplayed().performTouchInput { click(center) }
             awaitTag("trip_save")
             // Reveal the grid above the sticky footer before pressing its remove control.
             compose.mainClock.advanceTimeBy(600)

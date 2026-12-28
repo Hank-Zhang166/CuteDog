@@ -50,6 +50,7 @@ internal class ReviewPanel(
 
     private fun button(text: String, primary: Boolean = false, click: () -> Unit) =
         object : TextView(context) {
+            override fun performClick() = super.performClick()
             override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
                 super.onInitializeAccessibilityNodeInfo(info)
                 info.className = "android.widget.Button"
@@ -94,18 +95,20 @@ internal class ReviewPanel(
             val inside = event.x >= 0 && event.y >= 0 && event.x < view.width && event.y < view.height
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> if (!busy) holding = onHold(HoldToTalk.Action.START)
-                MotionEvent.ACTION_MOVE -> if (!inside) finishHold(false)
-                MotionEvent.ACTION_UP -> finishHold(inside)
-                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> finishHold(false)
+                MotionEvent.ACTION_MOVE -> if (!inside) cancelHold()
+                MotionEvent.ACTION_UP -> {
+                    if (holding && inside && listening) view.performClick() else cancelHold()
+                }
+                MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> cancelHold()
             }
             true
         }
     }
 
-    private fun finishHold(submit: Boolean) {
+    private fun cancelHold() {
         if (!holding) return
         holding = false
-        onHold(if (submit) HoldToTalk.Action.SUBMIT else HoldToTalk.Action.CANCEL)
+        onHold(HoldToTalk.Action.CANCEL)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
