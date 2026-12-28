@@ -10,7 +10,11 @@ internal data class MemoVoice(
     val title: String,
     val dueAt: Long?,
     val eventAt: Long? = null,
-    val needsTime: Boolean = false
+    val needsTime: Boolean = false,
+    val linked: Boolean = false,
+    // Draft-only provenance. Ordinary alarms (even identical ones) never follow a trip edit.
+    val departure: TripDraft? = null,
+    val fixedAlarm: Boolean = false
 ) : VoiceAction {
     override val page = "memo"
 }
@@ -75,7 +79,7 @@ private fun eventFirst(before: String, after: String, now: ZonedDateTime): MemoV
     return eventDraft(title, due, event, now)
 }
 
-private fun eventDraft(title: String, due: ZonedDateTime?, at: ZonedDateTime, now: ZonedDateTime): MemoVoice {
+internal fun eventDraft(title: String, due: ZonedDateTime?, at: ZonedDateTime, now: ZonedDateTime): MemoVoice {
     // Keep an absolute date in the persisted title. “明晚” will be “今晚” when the alarm rings.
     val stamp = at.format(if (at.year == now.year) eventStamp else yearStamp)
     return MemoVoice("$stamp $title".trim(), due?.toInstant()?.toEpochMilli(), at.toInstant().toEpochMilli(), due == null)

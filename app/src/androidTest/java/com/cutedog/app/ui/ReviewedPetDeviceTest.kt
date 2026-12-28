@@ -78,7 +78,7 @@ class ReviewedPetDeviceTest {
         try {
             // Each tick is a playback sample. The device still performs the real asynchronous
             // AssetManager read, SHA verification and WebP decode before accepting that sample.
-            for ((clip, count) in mapOf("scratch" to 83, "yawn" to 64, "groom" to 125, "play_ball" to 146)) {
+            for ((clip, count) in mapOf("wave" to 64, "scratch" to 83, "yawn" to 64, "groom" to 125, "play_ball" to 146)) {
                 val seen = sortedSetOf<Int>()
                 instrumentation.runOnMainSync { assertTrue(player.request(clip)) }
                 await("Did not play all $count frames of $clip; collected indices $seen", 90_000) {
@@ -102,9 +102,50 @@ class ReviewedPetDeviceTest {
         }
     }
 
+    @Test fun largePerformancesPlayEverySourcePoseInOrderFromTheInstalledPack() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val player = FrameClipPlayer(context)
+        try {
+            await("No initial pose", 20_000) {
+                var ready = false
+                instrumentation.runOnMainSync {
+                    val frame = player.tick(1.0 / 24)
+                    assertNull(frame.error)
+                    ready = !frame.loading && frame.bitmap != null && frame.clipId == "stand"
+                }
+                ready
+            }
+            for (name in listOf("cuddle", "call", "belly_up", "treat", "play_ball")) {
+                val track = requireNotNull(com.cutedog.app.pet.animation.PetPerformance.create(name, "stand"))
+                instrumentation.runOnMainSync { assertTrue(player.requestPerformance(name)) }
+                var next = 0
+                await("Performance did not finish: $name", 60_000) {
+                    var done = false
+                    instrumentation.runOnMainSync {
+                        val frame = player.tick(1.0 / 24)
+                        val state = player.performance
+                        assertNull(frame.error)
+                        if (!frame.loading && state.action == name && state.index >= next) {
+                            assertEquals(next, state.index)
+                            val expected = track.samples[next++]
+                            assertEquals(expected.source, frame.clipId)
+                            assertEquals(expected.frame, frame.frameIndex)
+                            assertEquals(512, requireNotNull(frame.bitmap).width)
+                        }
+                        done = !state.busy
+                    }
+                    done
+                }
+                assertEquals(name, track.samples.size, next)
+            }
+        } finally {
+            instrumentation.runOnMainSync { player.close() }
+        }
+    }
+
     private enum class InteractionScene {
         HOME, BODY_PARTS, DOUBLE_TAP_EDGE, DESKTOP_GESTURES, AUTO_PEEK, DESKTOP_DISMISSAL, DESKTOP_MICROPHONE,
-        DISPLAY_LAYER, DIRECT_VOICE, VOICE_COMMANDS, REST_DOCK,
+        DISPLAY_LAYER, DIRECT_VOICE, VOICE_COMMANDS, VOICE_EDITS, REST_DOCK,
     }
 
     @Test fun floatingDogHandlesTapMenuAndDueCheckboxWithHomeInForeground() = checkInteraction(InteractionScene.HOME)
@@ -120,6 +161,8 @@ class ReviewedPetDeviceTest {
     @Test fun longPressSpeaksOnBodyAndOnHead() = checkInteraction(InteractionScene.DIRECT_VOICE)
     @SdkSuppress(minSdkVersion = 35)
     @Test fun longPressOpensAllSevenVoiceDrafts() = checkInteraction(InteractionScene.VOICE_COMMANDS)
+    @SdkSuppress(minSdkVersion = 35)
+    @Test fun voiceBatchEditsStayOnTheLauncherAndSaveOnlyOnConfirmation() = checkInteraction(InteractionScene.VOICE_EDITS)
     @SdkSuppress(minSdkVersion = 35)
     @Test fun overlayFollowsAppsAndPeeksAtScreenEdge() = checkInteraction(InteractionScene.DISPLAY_LAYER)
 
@@ -156,7 +199,7 @@ class ReviewedPetDeviceTest {
         val growth = GrowthStore(context)
         val growthPrefs = context.getSharedPreferences("pet_growth", 0)
         val voice = if (scene in setOf(InteractionScene.DESKTOP_MICROPHONE, InteractionScene.DIRECT_VOICE,
-            InteractionScene.VOICE_COMMANDS)) OverlayVoiceTestFixture(context) else null
+            InteractionScene.VOICE_COMMANDS, InteractionScene.VOICE_EDITS)) OverlayVoiceTestFixture(context) else null
         val originalGrowth = listOf("first_met", "last_interaction", "interactions").associateWith {
             if (growthPrefs.contains(it)) growthPrefs.getLong(it, 0) else null
         }
@@ -643,7 +686,7 @@ class ReviewedPetDeviceTest {
             shell("appops set $pkg SYSTEM_ALERT_WINDOW allow")
             prefs.edit().putBoolean("completed", true).commit()
             settings.locked = true
-            settings.autoPeek = scene != InteractionScene.VOICE_COMMANDS
+            settings.autoPeek = scene !in setOf(InteractionScene.VOICE_COMMANDS, InteractionScene.VOICE_EDITS)
             if (voice != null) {
                 voice.install()
                 OverlayVoiceController.clientForDeviceTest = voice.client
@@ -838,6 +881,71 @@ class ReviewedPetDeviceTest {
                                 namedMenuWindow("CuteDog voice recording") == null
                         }
                     }
+                    if (scene == InteractionScene.VOICE_EDITS) {
+                        assumeTrue(InstrumentationRegistry.getArguments().getString("cuteDogDisposable") == "true")
+                        val choices = context.getSharedPreferences("daily_choices", 0)
+                        val before = repo.list()
+                        val oldBags = choices.getString("bags", null)
+                        val oldMenus = choices.getString("menus", null)
+                        val testTitle = "去拿快递"
+                        assumeTrue(before.none { it.title == testTitle })
+                        voice.demoCommand = true
+                        fun review() = namedMenuWindow("CuteDog voice review")?.let(::frameOf)
+                        fun follow(command: String) {
+                            voice.command = command
+                            val button = Rect()
+                            await("No follow-up button", 5000) {
+                                label("按住修改")?.getBoundsInScreen(button)
+                                !button.isEmpty
+                            }
+                            val prior = voice.frames.get()
+                            val down = SystemClock.uptimeMillis()
+                            sendTouch(MotionEvent.ACTION_DOWN, down, button.exactCenterX(), button.exactCenterY())
+                            try {
+                                await("Card did not record", 5000) { voice.frames.get() >= prior + 7 && voice.hasRecording(true) }
+                                assertEquals(launcher, foregroundActivity())
+                            } finally {
+                                sendTouch(MotionEvent.ACTION_UP, down, button.exactCenterX(), button.exactCenterY(), false)
+                            }
+                        }
+                        try {
+                            choices.edit().remove("bags").remove("menus").commit()
+                            voice.command = "明天下午三点提醒我去拿快递，顺便把雨衣加入旅行清单，再把牛肉面加入正餐"
+                            val (x, y) = bodyPoint(awaitDogInput())
+                            speak(x, y, false)
+                            await("No three-item card", 8000) { label("确认 3 条") != null && review() != null }
+                            assertEquals(launcher, foregroundActivity())
+                            val frame = requireNotNull(review())
+                            val metrics = context.resources.displayMetrics
+                            assertTrue(frame.width() < metrics.widthPixels && frame.height() < metrics.heightPixels)
+                            assertNull(namedMenuWindow(OUTSIDE_TOUCH_WINDOW))
+                            capture("desktop-batch")
+                            voice.command = "把第一条改成四点半"
+                            speak(x, y, false)
+                            await("Correction missing", 5000) { node { it.text?.contains("16:30") == true } != null }
+                            follow("删掉第三条")
+                            await("Drop one draft", 5000) { label("确认 2 条") != null }
+                            assertEquals(before, repo.list())
+                            assertFalse(choices.contains("bags") || choices.contains("menus"))
+                            capture("desktop-batch-edited")
+                            follow("确认保存")
+                            await("Batch not committed", 9000) { review() == null && repo.list().any { it.title == testTitle } }
+                            val row = repo.list().single { it.title == testTitle }
+                            val due = java.time.LocalDate.now().plusDays(1).atTime(16, 30).atZone(java.time.ZoneId.systemDefault())
+                            assertEquals(due.toInstant().toEpochMilli(), row.dueAt)
+                            val book = com.cutedog.app.life.ChoiceBook.decode(requireNotNull(choices.getString("bags", null)))
+                            assertEquals(1, book.groups.single { it.name == "旅行" }.items.count { it == "雨衣" })
+                            assertFalse(choices.contains("menus"))
+                            assertEquals(launcher, foregroundActivity())
+                        } finally {
+                            repo.list().filter { it.title == testTitle }.forEach {
+                                repo.delete(it.id)
+                                scheduler.cancel(it.id)
+                            }
+                            choices.edit().putString("bags", oldBags).putString("menus", oldMenus).commit()
+                        }
+                        return@use
+                    }
                     if (scene == InteractionScene.VOICE_COMMANDS) {
                         val drafts = listOf(
                             "明晚五点开会，明天九点提醒我" to "确认语音备忘录",
@@ -856,12 +964,11 @@ class ReviewedPetDeviceTest {
                             await("Missing voice draft: $heading", 10_000) {
                                 label(heading) != null && namedMenuWindow() == null
                             }
-                            // Leaving an unsaved memo open intentionally prompts before replacing it.
-                            // Check dismissal here, persistence is covered separately in ProductFlowsTest.
+                            assertEquals(launcher, foregroundActivity())
+                            assertNotNull(namedMenuWindow("CuteDog voice review"))
                             choose("取消", inPetMenu = false)
                             await("Could not dismiss $heading", 7000) { label(heading) == null }
-                            shell("input keyevent KEYCODE_HOME")
-                            await("Did not return to desktop after $heading", 8000) {
+                            await("Did not stay on desktop after $heading", 8000) {
                                 foregroundActivity() == launcher && label(heading) == null
                             }
                         }
@@ -928,6 +1035,10 @@ class ReviewedPetDeviceTest {
                             namedMenuWindow(OUTSIDE_TOUCH_WINDOW) == null
                     }
                     assertTrue(voice.hasOneCommand())
+                    assertEquals(launcher, foregroundActivity())
+                    assertEquals(before, repo.list())
+                    choose("取消", inPetMenu = false)
+                    await("Cancelled memo should disappear", 5000) { namedMenuWindow("CuteDog voice review") == null }
                     assertEquals(before, repo.list())
                     return@use
                 }

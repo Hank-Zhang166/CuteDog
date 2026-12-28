@@ -12,7 +12,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 internal enum class QuestionKind(val page: String) {
-    TASKS("memo"), PACKING("checklist"), COUPLE("anniversary"), COUNTDOWN("anniversary"), CYCLE("cycle")
+    TASKS("memo"), PACKING("checklist"), COUPLE("anniversary"), COUNTDOWN("anniversary"), CYCLE("cycle"), DEPARTURE("trip")
 }
 
 internal data class LocalQuestion(
@@ -35,6 +35,10 @@ private val lastCycle = Regex("(?:我(?:的)?)?(?:上次|上一次|最近一次|
 
 internal fun parseLocalQuestion(text: String, today: LocalDate): LocalQuestion? {
     if (text.length > 100) return null
+    departureQuestion.matchEntire(text)?.let {
+        val day = it.groupValues[1].ifEmpty { it.groupValues[2] }
+        return LocalQuestion(QuestionKind.DEPARTURE, if (day.isEmpty()) null else resolveDay(day, today))
+    }
     if (couple.matches(text)) return LocalQuestion(QuestionKind.COUPLE)
     if (lastCycle.matches(text)) return LocalQuestion(QuestionKind.CYCLE)
     countdown.matchEntire(text)?.let {
@@ -55,7 +59,8 @@ internal data class LocalAnswer(
     val text: String,
     val speech: String,
     private val summary: String? = null,
-    val saved: Boolean = true
+    val saved: Boolean = true,
+    val dish: String? = null
 ) {
     fun narration(readDaily: Boolean): String = if (readDaily && summary != null) summary else speech
 }
@@ -79,7 +84,7 @@ internal fun ChoiceVoice.drawMeal(book: ChoiceBook, slot: String): Pair<LocalAns
     }
     val result = group.draw()
     val line = "我帮你在候选菜单里抽了一签，今天吃${result.draws.last()}！"
-    return LocalAnswer(line, line) to book.copy(selected = name).update(result)
+    return LocalAnswer(line, line, dish = result.draws.last()) to book.copy(selected = name).update(result)
 }
 
 internal fun LocalQuestion.answerPacking(book: ChoiceBook): LocalAnswer {
@@ -156,9 +161,12 @@ internal fun VoiceAction.answer(context: Context, input: String, now: ZonedDateT
             itemResult(match)
         }
         is LocalQuestion -> when (kind) {
+            QuestionKind.DEPARTURE -> departureOverview(context, now, day)
             QuestionKind.PACKING -> {
                 val saved = context.getSharedPreferences("daily_choices", Context.MODE_PRIVATE).getString("bags", null)
-                answerPacking(saved?.let { ChoiceBook.decode(it) } ?: packingIdeas)
+                val book = saved?.let { ChoiceBook.decode(it) } ?: packingIdeas
+                val name = ChoiceVoice(ChoiceOp.OPEN, keyword).target(book, "")
+                answerPacking(book).withLocations(book.groups.find { it.name == name }, ItemStore.get(context).list())
             }
             QuestionKind.TASKS -> answerTasks(ReminderRepository(context).list(), now)
             QuestionKind.COUPLE, QuestionKind.COUNTDOWN -> {

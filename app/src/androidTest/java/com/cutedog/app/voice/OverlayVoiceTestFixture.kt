@@ -111,7 +111,7 @@ internal class OverlayVoiceTestFixture(private val app: Context) : AutoCloseable
     override fun close() {
         if (!installed) return
         settings.clear()
-        history.messages().filter { it.id !in originalIds && (it.content in listOf(question, answer) || it.content in sentCommands) }
+        history.messages().filter { it.id !in originalIds && (it.content in listOf(question, answer) || it.content in sentCommands || it.localCommand && it.role == "assistant" && it.content.startsWith("待确认的内容")) }
             .forEach { history.deleteMessage(it.id) }
     }
 }

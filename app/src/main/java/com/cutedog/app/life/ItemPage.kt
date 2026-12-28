@@ -66,7 +66,8 @@ internal fun ItemPage(voice: VoiceAction? = null) {
     var failed by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     val scroll = rememberLazyListState()
-    LaunchedEffect(revision) {
+    val desktopRevision by DesktopUpdates.revision.collectAsState()
+    LaunchedEffect(revision, desktopRevision) {
         failed = false
         try { rows = withContext(Dispatchers.IO) { store.list() } }
         catch (e: CancellationException) { throw e }

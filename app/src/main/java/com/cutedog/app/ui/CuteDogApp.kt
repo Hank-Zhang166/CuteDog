@@ -59,6 +59,9 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
         tab = if (target == LifeSection.TRIP) 1 else index
     }
     var revision by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        com.cutedog.app.life.DesktopUpdates.revision.collect { revision++ }
+    }
     var restoreRevision by remember { mutableIntStateOf(0) }
     var items by remember { mutableStateOf<List<Reminder>>(emptyList()) }
     var editing by remember { mutableStateOf<Reminder?>(null) }

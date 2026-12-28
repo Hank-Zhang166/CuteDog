@@ -70,7 +70,7 @@ internal fun InactiveDish(
 }
 
 @Composable
-internal fun FoodPanel(group: ChoiceGroup, pick: () -> Unit) {
+internal fun FoodPanel(group: ChoiceGroup, onTrip: (String) -> Unit, pick: () -> Unit) {
     val c = MaterialTheme.colorScheme
     val result = group.draws.lastOrNull()
     val count = group.items.size
@@ -111,6 +111,13 @@ internal fun FoodPanel(group: ChoiceGroup, pick: () -> Unit) {
             }
             Spacer(Modifier.width(12.dp))
             NoodleBowl { bounce.value }
+        }
+        if (result != null) {
+            TextButton(onClick = { onTrip(result) }, modifier = Modifier.testTag("draw_trip")) {
+                MemoGlyph(MemoIcon.CALENDAR, 17.dp)
+                Spacer(Modifier.width(6.dp))
+                Text("把这道美食加到旅行")
+            }
         }
         if (count > 0) {
             Spacer(Modifier.height(10.dp))

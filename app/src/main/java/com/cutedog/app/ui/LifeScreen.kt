@@ -199,6 +199,11 @@ internal fun VoiceExamples(close: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("按住小狗不动 1 秒，看到麦克风后说话，松手发送。也可直接按住麦克风。改动记录前请核对。")
+                Text("桌面连续操作", style = MaterialTheme.typography.labelLarge, color = colors.primary)
+                Text("「明天下午三点提醒我去拿快递，顺便把雨衣加入旅行清单」\n按住核对卡或小狗接着说「第一条改成四点半」。核对后说「确认保存」或「取消」。",
+                    style = MaterialTheme.typography.bodyMedium)
+                Text("「明天我要去重庆玩三天，早上八点出发，提醒我带身份证、充电宝和雨伞」\n一次核对旅行、出发站点、行李清单和提醒。出发前还可以问「明天出门还有什么没准备好？」",
+                    style = MaterialTheme.typography.bodyMedium)
                 examples.forEach { (section, phrase) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LifeObject(section, 38.dp)

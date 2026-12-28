@@ -287,11 +287,19 @@ internal fun ChatScreen(onClose: (() -> Unit)? = null, voiceDraft: String? = nul
                 }
                 ChatBubble(label, item.content, user, Modifier.testTag("chat_message_${item.id}"),
                     onDelete = { deleteId = item.id }, deleteTag = "chat_delete_${item.id}")
-                if (item.localCommand && user) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = {
+                // A batch or a follow-up edit is meaningful only with its original draft.
+                // Never replay it as a single new reminder from the chat log.
+                val command = remember(item) {
+                    if (!item.localCommand || !user) null else {
                         val whenSpoken = Instant.ofEpochMilli(item.createdAt).atZone(ZoneId.systemDefault())
-                        val command = parseVoiceAction(item.content, whenSpoken)
-                        if (command == null || !VoiceReview.open(context, VoiceReview.fromHistory(command))) {
+                        val batch = if (item.voice) com.cutedog.app.life.VoiceBatch.parse(item.content, whenSpoken) else null
+                        if (batch == null) parseVoiceAction(item.content, whenSpoken)
+                        else batch.actions.singleOrNull()?.takeIf { batch.command == "review" }
+                    }
+                }
+                if (command != null) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = {
+                        if (!VoiceReview.open(context, VoiceReview.fromHistory(command))) {
                             context.message("暂时打不开这条指令，请再说一遍。")
                         }
                     }) { Text("查看指令") }

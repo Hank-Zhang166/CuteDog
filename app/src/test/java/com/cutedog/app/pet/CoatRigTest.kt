@@ -101,6 +101,45 @@ class CoatRigTest {
         }
     }
 
+    @Test fun standingAndHugKeepTheSkullAndRaisedPawsRigidAboveTheHips() {
+        val clip = art.clips.getValue("wave")
+        // Nose, ears, both paw pads and elbows in the upright drawing.
+        val landmarks = listOf(208 to 112, 240 to 32, 288 to 48, 144 to 128,
+            256 to 160, 160 to 192, 240 to 192)
+        val nose = vertex(208, 112)
+        var difference = 0f
+        for (frame in 10..53) for (sub in listOf(0f, .25f, .5f, .99f)) {
+            val now = (frame + sub).toDouble() / clip.fps
+            val base = pose(clip, frame, sub, now).copyOf()
+            gaze.position(0f, 0f, 512f)
+            rig.pose(gaze, regions, motion, clip, frame, sub, 512f, "cuddle", frame + sub)
+            val hug = gaze.vertices
+            difference = maxOf(difference, hypot(base[nose] - hug[nose], base[nose+1] - hug[nose+1]))
+            for (points in listOf(base, hug)) {
+                val label = "wave $frame+$sub, hug=${points === hug}"
+                for ((x, y) in landmarks) for ((u, v) in landmarks) {
+                    val a = vertex(x, y)
+                    val b = vertex(u, v)
+                    assertEquals(label, hypot((x - u).toFloat(), (y - v).toFloat()),
+                        hypot(points[a] - points[b], points[a+1] - points[b+1]), .002f)
+                }
+                for (x in 128..352 step spacing) {
+                    val foot = vertex(x, 416)
+                    assertEquals(label, x.toFloat(), points[foot], .001f)
+                    assertEquals(label, 416f, points[foot + 1], .001f)
+                    for (y in 192..384 step spacing) {
+                        val a = vertex(x, y)
+                        for (b in intArrayOf(a + 2, a + row)) {
+                            val ratio = hypot(points[b] - points[a], points[b+1] - points[a+1]) / spacing
+                            assertTrue("$label torso at $x,$y stretched by $ratio", ratio in .75f..1.25f)
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue("The hug must still lean forward", difference > 12f)
+    }
+
     @Test fun phaseBridgesPickUpTheExactHeadAndTailPose() {
         for (bridge in art.clips.values) {
             val entry = bridge.phaseEntry ?: continue

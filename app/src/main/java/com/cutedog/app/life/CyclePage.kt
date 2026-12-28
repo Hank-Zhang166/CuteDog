@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -47,7 +48,8 @@ import java.time.YearMonth
 internal fun CyclePage(voice: VoiceAction? = null) {
     val context = LocalContext.current
     val book = remember { DateBook(context) }
-    var records by remember { mutableStateOf(book.cycles) }
+    val desktopRevision by DesktopUpdates.revision.collectAsState()
+    var records by remember(desktopRevision) { mutableStateOf(book.cycles) }
     var gentle by remember { mutableStateOf(book.gentleReminder) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var review by rememberSaveable { mutableStateOf(voice as? CycleVoice) }
@@ -59,7 +61,7 @@ internal fun CyclePage(voice: VoiceAction? = null) {
     val colors = MaterialTheme.colorScheme
 
     fun replace(entry: CycleRecord, remove: Boolean = false) {
-        val rest = records.filterNot { it.id == entry.id }
+        val rest = book.cycles.filterNot { it.id == entry.id }
         records = if (remove) rest else (rest + entry).sortedByDescending { it.start }
         book.cycles = records
         month = YearMonth.from(entry.start)
@@ -71,7 +73,7 @@ internal fun CyclePage(voice: VoiceAction? = null) {
         editing = records.firstOrNull { it.includes(day) }?.id.orEmpty()
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 8.dp, 18.dp, 28.dp),
+    LazyColumn(Modifier.fillMaxSize().testTag("cycle_list"), contentPadding = PaddingValues(18.dp, 8.dp, 18.dp, 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             DatePaper(letter = false, active = active != null, heading = {
@@ -122,6 +124,7 @@ internal fun CyclePage(voice: VoiceAction? = null) {
                 HorizontalDivider(color = colors.outlineVariant)
                 DateReminderSwitch("私密问候", "记录期间每天上午 9 点左右提醒\n只显示「今天记得照顾好自己」",
                     gentle) { gentle = it; book.gentleReminder = it }
+                LinkedReminder("另设一次私密提醒", "cycle_remind", ::careReminderDraft)
             }
         }
         item {

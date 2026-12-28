@@ -191,23 +191,18 @@ internal object CareMotion {
         // Transfer the centre of mass above both hind paws. Counter the
         // forelimbs with the pelvis, then absorb the return on bent knees.
         val balance = hold(f, 8f, 16f, 46f, 56f)
-        val upright = hold(f, 21f, 27f, 38f, 43f)
         val preload = beat(f, 13f, 20f, 25f)
         val spring = beat(f, 20f, 26f, 31f)
         val hello = beat(f, 26f, 31.6f, 37f)
         val lag = beat(f, 31f, 36.3f, 41f)
         val setDown = beat(f, 39f, 44f, 49f)
+        // The frames already contain the foreleg lift and head tilt. The
+        // standing neck and tail masks cross the raised paws in this pose.
+        // Counterbalance as a single unit and let the hocks absorb the load.
         return CarePose(
-            dx = 5.7f * balance - 6f * hello + 3.7f * lag,
-            dy = 6.4f * preload - 4.3f * spring + 3.6f * lag + 7.9f * setDown,
-            roll = .021f * balance - .057f * hello + .033f * lag,
-            nod = .042f * spring - .073f * hello + .056f * lag,
-            lean = -3.1f * lag + 2f * hello, ear = 4.5f * spring - 4f * hello + 3.4f * setDown,
-            wag = .092f * (spring - hello + lag - setDown),
-            shoulder = -1.7f * hello + 1.9f * setDown,
-            pivotX = 186f + 12f * balance + 28f * upright,
-            pivotY = 216f - 57f * upright, earTop = 78f - 54f * upright,
-            tailX = 345f - 24f * upright, tailY = 352f - 30f * upright
+            dx = 4.5f * balance - 5f * hello + 3f * lag,
+            dy = 5f * preload - 3.8f * spring + 2.6f * lag + 5f * setDown,
+            roll = .014f * balance - .043f * hello + .024f * lag
         )
     }
 

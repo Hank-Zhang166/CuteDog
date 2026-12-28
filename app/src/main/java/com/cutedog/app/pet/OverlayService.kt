@@ -74,6 +74,23 @@ class OverlayService : Service() {
             }
         }
     }
+    private val desk by lazy {
+        DesktopReview(this, bubbleScope,
+            usable = { available && dogReminders.display.value == null && !PetInteractionMenu.chatVisible.value },
+            viewport = { Rect(insetLeft, insetTop, screenWidth - insetRight, screenHeight - insetBottom) },
+            anchor = {
+                val dog = peek ?: pet
+                val pos = IntArray(2).also(dog::getLocationOnScreen)
+                Rect(pos[0], pos[1], pos[0] + dog.width, pos[1] + dog.height)
+            },
+            onOpen = { dismissInteractionMenu() },
+            onTouch = { armIdle() },
+            onHold = { action ->
+                talkToDog(action)
+                voiceBadge != null
+            }
+        )
+    }
     private var voiceBadge: VoiceBadge? = null
     private var directTurn = false
     private var voiceController: OverlayVoiceController? = null
@@ -83,6 +100,7 @@ class OverlayService : Service() {
         main.removeCallbacks(submitAtLimit)
         voiceBadge?.let { runCatching { wm.removeViewImmediate(it) } }
         voiceBadge = null
+        desk.listening(false)
     }
 
     private fun stopDirectVoice() {
@@ -104,7 +122,7 @@ class OverlayService : Service() {
                             status.startsWith("豆包语音") || status.startsWith("连接豆包"))
                             android.widget.Toast.makeText(this, status, android.widget.Toast.LENGTH_SHORT).show()
                     },
-                    voiceReady = { microphoneReady }, onTurnEnd = {
+                    voiceReady = { microphoneReady }, desktop = desk, onTurnEnd = {
                         removeBadge()
                         directTurn = false
                     }).also { voiceController = it }
@@ -131,6 +149,7 @@ class OverlayService : Service() {
                 try {
                     wm.addView(badge, layout)
                     voiceBadge = badge
+                    desk.listening(true)
                     main.postDelayed(submitAtLimit, 30_000L)
                     if (prefs.haptics) source.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 } catch (_: RuntimeException) {
@@ -251,6 +270,7 @@ class OverlayService : Service() {
         val reminder = dogReminders.display.value
         updateDepth(depthAtPosition())
         savePosition()
+        desk.reposition()
         if (reminder != null && attached && pet.isShown) updateReminder(reminder)
     }
 
@@ -308,7 +328,7 @@ class OverlayService : Service() {
             android.widget.Toast.makeText(this, "活动区没有足够空间，请扩大活动区、缩小桌宠或调整禁区。", android.widget.Toast.LENGTH_LONG).show()
         }
         reconcileVisibleState()
-        if (attached) { updateReminder(dogReminders.display.value); armIdle() }
+        if (attached) { updateReminder(dogReminders.display.value); armIdle(); desk.reposition() }
     }
     private val push = EdgePush()
     private var peek: PeekHeadView? = null
@@ -394,6 +414,7 @@ class OverlayService : Service() {
         if (available) {
             pet.visibility = View.VISIBLE
             pet.resume()
+            desk.reposition()
             if (jump && !prefs.reducedMotion && rim != null) {
                 val edge = rim.anchor(position, spaceArea)
                 returning = true
@@ -539,6 +560,7 @@ class OverlayService : Service() {
             catch (_: WindowManager.InvalidDisplayException) { leaveEdge(); return }
             catch (_: SecurityException) { stopSelf(); return }
             peek = view
+            desk.reposition()
             pet.visibility = View.GONE
             pet.pause()
             pet.parkedAtRim()
@@ -596,6 +618,7 @@ class OverlayService : Service() {
         val visible = available
         dogReminders.setVisible(visible)
         if (!visible) {
+            desk.dismiss()
             stopDirectVoice()
             resetPush()
             leaveEdge()
@@ -672,13 +695,14 @@ class OverlayService : Service() {
         if (!attached || !pet.isShown || bubble != null || dogReminders.display.value != null) return false
         if (menuOpen) return true
         if (PetInteractionMenu.chatVisible.value) return false
+        desk.dismiss()
         stopDirectVoice()
         val origin = IntArray(2).also(pet::getLocationOnScreen)
         val dog = Rect(origin[0], origin[1], origin[0] + pet.width, origin[1] + pet.height)
         val viewport = Rect(insetLeft, insetTop, screenWidth - insetRight, screenHeight - insetBottom)
         val themed = ContextThemeWrapper(this, android.R.style.Theme_Material_Light_NoActionBar)
         val panel = PetMenuView(themed, prefs.name, onAction = ::selectMenuAction,
-            voiceReady = { microphoneReady })
+            voiceReady = { microphoneReady }, desktop = desk)
         panel.onContact = { down ->
             menuPressed = down
             if (!down) armIdle()
@@ -758,6 +782,7 @@ class OverlayService : Service() {
             dismissBubble()
             return
         }
+        desk.dismiss()
         stopDirectVoice()
         dismissInteractionMenu()
         leaveEdge()
@@ -819,6 +844,7 @@ class OverlayService : Service() {
     }
     override fun onDestroy() {
         if (activeOverlay === this) activeOverlay = null
+        desk.dismiss()
         bubbleScope.cancel()
         stopDirectVoice()
         voiceController?.close()
@@ -847,6 +873,7 @@ class OverlayService : Service() {
         private var activeOverlay: OverlayService? = null
         internal fun dismissMenuForReview() {
             activeOverlay?.let {
+                it.desk.dismiss()
                 it.dismissInteractionMenu()
             }
         }

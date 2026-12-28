@@ -81,6 +81,7 @@ internal class CoatRig {
         val f = frame + fraction
         val mirrored = clip.heading == ClipHeading.RIGHT
         val sign = if (mirrored) -1f else 1f
+        val upright = name == "wave"
         val protectedProp = name == "treat" || name == "play_ball"
         val stridePose = if (name in strides) StrideMotion.sample(name, f, count) else null
         val care = if (name in careClips) CareMotion.sample(name, f, count) else null
@@ -116,7 +117,7 @@ internal class CoatRig {
         val jawX = if (jaw > 0f) CatchMotion.lipX(phase.toInt()) else 0f
         val jawY = if (jaw > 0f) CatchMotion.lipY(phase.toInt()) - 6f else 0f
         val responsePose = when (performance) {
-            "cuddle" -> if (name == "wave") ResponsePose.hug(phase) else null
+            "cuddle" -> if (upright) ResponsePose.hug(f) else null
             "call" -> if (name == "turn") ResponsePose.listen(phase) else null
             else -> null
         }
@@ -225,7 +226,7 @@ internal class CoatRig {
             val floor = smooth((410f - y) / 69f)
             // Keep the complete face at unit weight, including the leading
             // edge of the nose even when it reaches beyond the neutral pose.
-            val neck = smooth((131f - dx) / 104f) * smooth((115f - dy) / 103f) * floor
+            val neck = smooth((151f - dx) / 124f) * smooth((138f - dy) / 126f) * floor
             val earZone = smooth((headTop + 48f - y) / 36f) * neck * smooth((dx + 60f) / 28f)
             val near = smooth((dx + 32f)/32f)
             val ears = (ear + (.88f - .72f * near) * earFollow) * earZone
@@ -234,8 +235,10 @@ internal class CoatRig {
                 floor * (1f - neck) * propClearance
             val plumeX = (x - tailX).coerceIn(-124f, 108f)
             val plumeY = (y - tailY).coerceIn(-122f, 105f)
-            val plume = smooth((plumeX + 124f) / 100f) *
-                smooth((-plumeY + .10f * plumeX + 6f) / 89f) * floor
+            // Clamping the lever arm alone extends the tail field to the
+            // top of the bitmap, pulling ears when the dog sits or curls.
+            val plume = smooth((y - tailY + 192f) / 82f) * smooth((x - tailX + 149f) / 125f) *
+                smooth((-plumeY + .10f * plumeX + 14f) / 108f) * floor
             val tip = smooth((-plumeY - .18f * plumeX - 32f) / 99f)
             val projected = (vertices[i] - left) / scale
             val px = if (mirrored) 512f - projected else projected
@@ -249,33 +252,36 @@ internal class CoatRig {
             var oy = neck * (hy + lift + sy * rx + sx * ry) + ears * (.5f + .5f * near) +
                 chest * shoulder + plume * ((ty + tipY * tip) * plumeX + (tx + tipX * tip) * plumeY)
             if (stridePose != null && (stridePose.frontFold > 0f || stridePose.hindFold > 0f)) {
-                val lower = smooth((y + paintedHeight - 274f) / 107f)
-                val front = smooth((276f - x) / 50f) * stridePose.frontFold
-                val hind = smooth((x - 275f) / 52f) * stridePose.hindFold
+                val lower = smooth((y + paintedHeight - 260f) / 125f)
+                val front = smooth((290f - x) / 74f) * stridePose.frontFold
+                val hind = smooth((x - 262f) / 75f) * stridePose.hindFold
                 val joint = 4f * lower * (1f - lower)
                 // Forefeet tuck as the wrists flex; hind feet leave the
                 // floor later and sweep forward under the pelvis.
                 ox += (7f * front - 5f * hind) * joint + (3.5f * front - 9f * hind) * lower
                 oy -= (12f * front + 9f * hind) * lower
             }
-            if (jaw != 0f && x < jawX + 48f && y > jawY - 8f && y < jawY + 52f) {
+            if (jaw != 0f && x < jawX + 54f && y > jawY - 16f && y < jawY + 68f) {
                 // Rotate only the lower lip towards the chin; keep the nose,
                 // upper jaw and the prop's attachment point on the skull.
                 val jawLine = y - jawY + .28f * (x - jawX)
-                val open = smooth((jawX + 48f - x) / 42f) * smooth(jawLine / 13f) *
-                    smooth((jawY + 51f - y) / 31f)
+                val open = smooth((jawX + 54f - x) / 48f) * smooth(jawLine / 22f) *
+                    smooth((jawY + 68f - y) / 46f)
                 ox += jaw * .24f * open
                 oy += jaw * open
             }
             // Rotate the rib cage and pelvis as one, feathering only into the lower legs.
             // Flight is a translation of the whole dog, including the paws.
-            val support = smooth((405f - y - paintedHeight) / 105f)
+            val support = if (upright) smooth((390f - y) / 166f)
+                else smooth((405f - y - paintedHeight) / 105f)
             val bx = px + ox - 255f
             val by = py + oy - 240f + paintedHeight
             ox += support * (bodyX + brx * bx - bry * by)
             oy += support * (bodyY + bry * bx + brx * by) - airborne - betweenFrames
             if (responsePose != null) {
-                responsePose.evaluate(x, y)
+                // Compose rotations in the projected pose. Adding rotations
+                // evaluated on the original mesh changes bone lengths.
+                responsePose.evaluate(px + ox, py + oy)
                 ox += responsePose.dx
                 oy += responsePose.dy
             }

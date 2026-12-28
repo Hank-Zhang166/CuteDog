@@ -157,7 +157,12 @@ internal fun ReminderEditor(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text(
-                        if (voice != null) "确认语音备忘录" else if (original == null) "记一件小事" else "编辑事项",
+                        when {
+                            voice?.linked == true -> "新建备忘提醒"
+                            voice != null -> "确认语音备忘录"
+                            original == null -> "记一件小事"
+                            else -> "编辑事项"
+                        },
                         modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge
                     )
                     TextButton(

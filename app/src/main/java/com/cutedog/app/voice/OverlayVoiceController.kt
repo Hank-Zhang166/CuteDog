@@ -20,13 +20,14 @@ internal class OverlayVoiceController(
     onTurnEnd: () -> Unit = {},
     realtimeClient: DoubaoRealtimeClient = (if (BuildConfig.DEBUG) clientForDeviceTest else null)
         ?: DoubaoRealtimeClient(),
+    desktop: DesktopCommands? = null,
 ) {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val settings = DoubaoSettings(app)
     private val conversation = RealtimeVoiceConversation(
         app, scope, onStatus, ::showSetupHint, realtimeClient, onTurnEnd,
-        onConsentRequired = ::showSetupHint,
+        onConsentRequired = ::showSetupHint, desktop = desktop,
     )
 
     fun start(): Boolean {

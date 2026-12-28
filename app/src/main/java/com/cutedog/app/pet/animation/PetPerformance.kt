@@ -26,36 +26,47 @@ internal class PetPerformance private constructor(
             fun passage(id: String, frames: IntProgression, rate: Double) {
                 for (i in frames) poseAt(id, i, rate)
             }
+            // Slow down gradually as the dog reaches or listens. A hard
+            // change of frame interval makes a stationary pose look stuck.
+            fun tempo(distance: Double, slow: Double, fast: Double): Double {
+                val t = distance.coerceIn(0.0, 1.0)
+                return slow + (fast - slow) * t * t * (3 - 2 * t)
+            }
             when (action) {
                 "cuddle" -> {
                     // Sit back on the haunches, reach both forepaws around the
                     // viewer, lean in for a beat, and ease back onto four feet.
-                    passage("wave", 0..16, 1.55)
-                    passage("wave", 17..29, 1.21)
-                    passage("wave", 30..37, .55)
-                    passage("wave", 38..48, 1.09)
-                    passage("wave", 49..63, 1.5)
+                    for (i in 0..63) {
+                        val distance = kotlin.math.abs(i - 32.5) / 24
+                        poseAt("wave", i, tempo(distance, .80, 1.42))
+                    }
                 }
                 "call" -> {
                     // Orient towards the voice. Stop at the frontal pose, listen
                     // with alternating ear/neck tilt, then return without walking.
-                    passage("turn", 0..25, 1.72)
-                    passage("turn", 26..30, .61)
-                    passage("turn", 29 downTo 26, .69)
-                    passage("turn", 25 downTo 0, 1.51)
+                    for (i in 0..60) {
+                        val distance = kotlin.math.abs(i - 30)
+                        poseAt("turn", 30 - distance, tempo(distance / 14.0, .80, 1.60))
+                    }
                 }
                 "belly_up" -> {
                     // Compact shoulder tuck. No idle, play bow, nap or sleep
                     // sequence between the standing contact and the first roll.
-                    if (base == "stand") for (i in intArrayOf(0, 4, 7, 12, 17, 21, 24, 28, 35))
+                    // Allocate consecutive frames to fast shoulder and hip
+                    // rotations, skipping only the smaller silhouette changes.
+                    if (base == "stand") for (i in intArrayOf(0, 4, 7, 9, 12, 19, 23, 27, 35))
                         poseAt("lie", i, 1.47)
-                    if (base != "side_lie_idle") passage("side_lie", 3..27 step 4, 1.55)
-                    passage("belly_up", 0..23 step 2, 1.34)
+                    if (base != "side_lie_idle") for (i in intArrayOf(3, 9, 13, 15, 17, 20, 27))
+                        poseAt("side_lie", i, 1.55)
+                    for (i in intArrayOf(0, 2, 5, 7, 9, 11, 13, 14, 15, 16, 18, 22))
+                        poseAt("belly_up", i, 1.34)
                     passage("belly_up", 24..78, 1.65)
-                    passage("belly_up", 79..107 step 2, 1.35)
-                    poseAt("belly_up", 108, 1.42)
-                    if (base != "side_lie_idle") passage("side_to_lie", 0..27 step 3, 1.46)
-                    if (base == "stand") passage("lie_to_stand", 1..41 step 2, 1.46)
+                    for (i in intArrayOf(79, 81, 83, 86, 90, 93, 94, 95, 96, 97, 98, 99, 101, 103, 106, 108))
+                        poseAt("belly_up", i, 1.35)
+                    if (base != "side_lie_idle") for (i in intArrayOf(0, 6, 10, 12, 13, 14, 16, 19, 22, 27))
+                        poseAt("side_to_lie", i, 1.46)
+                    if (base == "stand") for (i in intArrayOf(1, 4, 6, 9, 14, 16, 18, 20, 22, 26, 28, 30, 31, 32, 33, 34, 35, 36, 37, 39, 41))
+                        poseAt("lie_to_stand", i, 1.46)
                 }
                 "play_ball" -> {
                     passage("stand", 0..12, 1.15)

@@ -26,6 +26,12 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.IOException
 
+/** Only the floating dog installs this handler. The in-app chat keeps its full editors. */
+internal interface DesktopCommands {
+    suspend fun consume(text: String, history: ChatRepository): Boolean
+    fun showAnswer(result: LocalAnswer)
+}
+
 internal class RealtimeVoiceConversation(
     private val context: Context,
     private val scope: CoroutineScope,
@@ -34,6 +40,7 @@ internal class RealtimeVoiceConversation(
     private val client: DoubaoRealtimeClient = DoubaoRealtimeClient(),
     private val onTurnEnd: () -> Unit = {},
     private val onConsentRequired: () -> Unit = {},
+    private val desktop: DesktopCommands? = null,
 ) {
     private val settings = DoubaoSettings(context)
     private var active: Capture? = null
@@ -156,7 +163,11 @@ internal class RealtimeVoiceConversation(
         var local: LocalAnswer? = null
         try {
             client.converse(voiceKey, searchKey, instructions, history, capture.input, consumeTranscript = {
-                handled = VoiceReview.route(context, it, onStatus, history = repository) { result -> local = result }
+                handled = desktop?.consume(it, repository) == true ||
+                    VoiceReview.route(context, it, onStatus, history = repository) { result ->
+                        local = result
+                        desktop?.showAnswer(result)
+                    }
                 handled
             }) { event ->
                 when (event) {

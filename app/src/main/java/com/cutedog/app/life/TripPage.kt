@@ -61,12 +61,14 @@ internal fun TripPage(action: VoiceAction? = null) {
     var creating by rememberSaveable { mutableStateOf(action is TripPlanDraft) }
     var managing by rememberSaveable { mutableStateOf(false) }
     var exporting by rememberSaveable { mutableStateOf(false) }
+    var packing by rememberSaveable { mutableStateOf<String?>(null) }
     var stops by remember { mutableStateOf<List<TripStop>?>(null) }
     var plans by remember { mutableStateOf(emptyList<TripPlan>()) }
     var failed by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     val colors = MaterialTheme.colorScheme
-    LaunchedEffect(revision) {
+    val desktopRevision by DesktopUpdates.revision.collectAsState()
+    LaunchedEffect(revision, desktopRevision) {
         failed = false
         try {
             val (saved, archives) = withContext(Dispatchers.IO) {
@@ -122,6 +124,7 @@ internal fun TripPage(action: VoiceAction? = null) {
         list.scrollToItem(if (index > 0) index + 1 else 0)
     }
 
+    if (archive != null && packing == name) TravelPacking(archive, route) { packing = null }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 5.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -154,10 +157,17 @@ internal fun TripPage(action: VoiceAction? = null) {
                     if (archive != null) item("summary") {
                         Column(Modifier.fillMaxWidth().padding(bottom = 9.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(day.format(tripDateLabel), style = MaterialTheme.typography.titleMedium,
-                                    modifier = Modifier.weight(1f))
-                                Text(if (shown.isEmpty()) "暂无安排" else "共 ${shown.size} 站",
-                                    color = colors.secondary, style = MaterialTheme.typography.labelLarge)
+                                Column(Modifier.weight(1f)) {
+                                    Text(day.format(tripDateLabel), style = MaterialTheme.typography.titleMedium)
+                                    Text(if (shown.isEmpty()) "暂无安排" else "共 ${shown.size} 站",
+                                        color = colors.secondary, style = MaterialTheme.typography.labelMedium)
+                                }
+                                FilledTonalButton(onClick = { packing = name }, modifier = Modifier.testTag("trip_bag"),
+                                    contentPadding = PaddingValues(horizontal = 13.dp)) {
+                                    LifeObject(LifeSection.CHECKLIST, 24.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("行李清单")
+                                }
                             }
                             if (otherTrips.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -395,6 +405,7 @@ private fun TripStopCard(
             if (stop.notes.isNotBlank()) Text(stop.notes, color = c.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
             if (stop.photos.isNotEmpty()) TripPhotos(store, stop.photos)
+            LinkedReminder("设提醒", "stop_remind_${stop.id}", stop::reminderDraft)
         }
     }
 }

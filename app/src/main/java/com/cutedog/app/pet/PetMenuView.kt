@@ -36,6 +36,7 @@ internal class PetMenuView(
     name: String,
     onAction: (String) -> Unit,
     voiceReady: () -> Boolean,
+    desktop: com.cutedog.app.voice.DesktopCommands? = null,
 ) : ScrollView(context) {
     internal var onContact: ((Boolean) -> Unit)? = null
     internal val voiceActive get() = holding || stop.visibility == View.VISIBLE
@@ -64,7 +65,12 @@ internal class PetMenuView(
         addUpdateListener { mic.invalidate() }
     }
     private val voice = OverlayVoiceController(context, onStatus = { status.text = it },
-        voiceReady = voiceReady, onTurnEnd = {
+        voiceReady = voiceReady, desktop = desktop?.let { commands ->
+            object : com.cutedog.app.voice.DesktopCommands by commands {
+                // The menu already shows the result. Closing it here would cancel playback.
+                override fun showAnswer(result: com.cutedog.app.life.LocalAnswer) = Unit
+            }
+        }, onTurnEnd = {
             holding = false
             resetMic()
             stop.visibility = View.GONE

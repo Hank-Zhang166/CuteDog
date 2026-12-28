@@ -50,12 +50,15 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
             }
         }.getOrNull())
     }
-    // An overlay voice turn can draw a dish while this page remains visible.
-    // Adopt its selection and draw history before the next edit or draw.
+    // A desktop command may update a checklist or draw a meal while this page is still visible.
     DisposableEffect(prefs, storageKey) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { source, key ->
-            if (food && key == storageKey) {
-                stored = runCatching { loadMenu(source.getString(key, null), requireNotNull(examples.selected)) }.getOrNull()
+            if (key == storageKey) {
+                val raw = source.getString(key, null)
+                stored = runCatching {
+                    if (food) loadMenu(raw, requireNotNull(examples.selected))
+                    else raw?.let { ChoiceBook.decode(it) } ?: examples
+                }.getOrNull()
             }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -85,6 +88,8 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
     val suggestions = remember(book.groups, examples.groups) { book.suggestions(examples) }
     var showSuggestions by rememberSaveable { mutableStateOf(false) }
     var finding by rememberSaveable { mutableStateOf(false) }
+    var travelDish by rememberSaveable { mutableStateOf<String?>(null) }
+    travelDish?.let { dish -> MealToTrip(dish, group?.name.orEmpty()) { travelDish = null } }
     var jump by rememberSaveable { mutableStateOf<String?>(null) }
     var change by rememberSaveable { mutableStateOf<Change?>(null) }
     var edited by rememberSaveable { mutableStateOf("") }
@@ -152,6 +157,7 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
             val presets = if (food) examples.groups.firstOrNull { it.name == group.name }?.items.orEmpty() else emptyList()
             val inactive = if (food) suggestions.firstOrNull { it.name == group.name }?.items.orEmpty() else emptyList()
             var onlyPending by rememberSaveable { mutableStateOf(false) }
+            var location by rememberSaveable { mutableStateOf<String?>(null) }
             val visible = if (onlyPending) group.items.filterNot { it in group.packed } else group.items
             var highlighted by remember { mutableStateOf<String?>(null) }
             LaunchedEffect(jump, onlyPending) {
@@ -178,10 +184,10 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
                     highlighted = null
                 }
             }
-            LazyColumn(Modifier.fillMaxSize().then(if (food) Modifier.testTag("meal_list") else Modifier),
+            LazyColumn(Modifier.fillMaxSize().testTag(if (food) "meal_list" else "bag_list"),
                 state = rows, contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)) {
                 item {
-                    if (food) FoodPanel(group) { save(book.update(group.draw())) }
+                    if (food) FoodPanel(group, { travelDish = it }) { save(book.update(group.draw())) }
                     else PackPanel(group, onlyPending, { onlyPending = !onlyPending },
                         { change = Change.RENAME_LIST }) { save(book.update(it)) }
                 }
@@ -224,10 +230,15 @@ internal fun ChoicePage(food: Boolean, examples: ChoiceBook, voice: ChoiceVoice?
                     )) {
                         ChoiceRow(name, food, name in group.packed, name == group.draws.lastOrNull(),
                             onToggle = { save(book.update(group.toggle(name))) },
+                            onLink = {
+                                if (food) travelDish = name
+                                else location = name.takeUnless { it == location }
+                            },
                             onEdit = { edited = name; change = Change.EDIT_ITEM },
                             onDisable = if (name in presets) ({
                                 save(book.update(group.edit(name, null)))
                             }) else null)
+                        if (!food && name == location) PackingLocation(name)
                         if (index != visible.lastIndex) HorizontalDivider(
                             Modifier.padding(horizontal = 16.dp), color = c.outlineVariant.copy(alpha = .58f)
                         )
@@ -445,7 +456,7 @@ private fun ChoiceVoiceReview(
 @Composable
 private fun ChoiceRow(
     name: String, food: Boolean, packed: Boolean, picked: Boolean,
-    onToggle: () -> Unit, onEdit: () -> Unit, onDisable: (() -> Unit)?,
+    onToggle: () -> Unit, onLink: () -> Unit, onEdit: () -> Unit, onDisable: (() -> Unit)?,
 ) {
     val c = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -459,6 +470,11 @@ private fun ChoiceRow(
             Text(name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge,
                 color = if (packed) c.onSurfaceVariant else if (picked) c.tertiary else c.onSurface,
                 textDecoration = if (packed) TextDecoration.LineThrough else TextDecoration.None)
+        }
+        IconButton(onClick = onLink, modifier = Modifier
+            .testTag(if (food) "meal_trip_$name" else "bag_location_$name")
+            .semantics { contentDescription = if (food) "把${name}加到旅行" else "查找${name}的位置" }) {
+            if (food) MemoGlyph(MemoIcon.CALENDAR, 20.dp, c.primary) else SpotGlyph(SpotArt.PIN, 26.dp)
         }
         if (onDisable != null) TextButton(onClick = onDisable, modifier = Modifier
             .testTag("meal_disable_$name").semantics { contentDescription = "停用$name" }) {

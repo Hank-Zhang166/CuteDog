@@ -115,12 +115,20 @@ private fun HomeMeal(now: ZonedDateTime, open: () -> Unit, close: () -> Unit) {
     val context = LocalContext.current
     var result by rememberSaveable { mutableStateOf<String?>(null) }
     var ticket by rememberSaveable { mutableIntStateOf(0) }
+    var dish by rememberSaveable { mutableStateOf<String?>(null) }
+    var planning by rememberSaveable { mutableStateOf(false) }
+    if (planning && dish != null) {
+        MealToTrip(requireNotNull(dish), mealAt(now.hour)) { planning = false }
+        return
+    }
     // Persist the selected dish and its visible answer in the same main-thread turn.
     // Recomposition, screen rotation and re-opening the full menu must not draw twice.
     LaunchedEffect(ticket) {
         if (result != null) return@LaunchedEffect
         result = try {
-            ChoiceVoice(ChoiceOp.DRAW, mealAt(now.hour), page = "food").drawOnce(context, now).text
+            dish = null
+            ChoiceVoice(ChoiceOp.DRAW, mealAt(now.hour), page = "food").drawOnce(context, now)
+                .also { dish = it.dish }.text
         } catch (cancel: CancellationException) { throw cancel }
         catch (_: Exception) { "菜单暂时无法读取，原有记录已保留。" }
     }
@@ -131,7 +139,12 @@ private fun HomeMeal(now: ZonedDateTime, open: () -> Unit, close: () -> Unit) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text(result ?: "正在抽签…", style = MaterialTheme.typography.titleMedium)
-                TextButton(onClick = open) { Text("查看菜单") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = open) { Text("查看菜单") }
+                    if (dish != null) TextButton(onClick = { planning = true }, modifier = Modifier.testTag("home_meal_trip")) {
+                        Text("加到旅行")
+                    }
+                }
             }
         },
         confirmButton = { Button(onClick = close) { Text("知道啦") } },

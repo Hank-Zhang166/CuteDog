@@ -1,6 +1,7 @@
 package com.cutedog.app.pet
 
 import com.cutedog.app.pet.animation.ClipManifest
+import com.cutedog.app.pet.animation.CoatMotion
 import com.cutedog.app.pet.animation.PetPerformance
 import com.cutedog.app.pet.animation.ReleasedArtwork
 import java.io.File
@@ -9,8 +10,9 @@ import org.junit.Test
 
 class PetPerformanceTest {
     private val main = listOf(File("src/main"), File("app/src/main")).first { it.isDirectory }
-    private val clips = ClipManifest.parse(File(main, "assets/${ClipManifest.ASSET_PATH}").readText(),
-        ReleasedArtwork.REQUIRED_ACTIONS).clips
+    private val bytes = File(main, "assets/${ClipManifest.ASSET_PATH}").readBytes()
+    private val art = ClipManifest.parse(bytes.toString(Charsets.UTF_8), ReleasedArtwork.REQUIRED_ACTIONS)
+    private val clips = art.clips
     private fun track(action: String, base: String = "stand") =
         requireNotNull(PetPerformance.create(action, base)).samples
 
@@ -28,6 +30,16 @@ class PetPerformanceTest {
         }
         assertTrue(track("cuddle").any { it.source == "wave" && it.frame in 30..37 })
         assertTrue(track("call").any { it.source == "turn" && it.frame == 28 })
+    }
+
+    @Test fun reachesAndTurnsChangeSpeedWithoutPausesOrJumps() {
+        for (name in listOf("cuddle", "call")) {
+            val poses = track(name)
+            assertTrue(poses.zipWithNext().all { (a, b) ->
+                kotlin.math.abs(a.frame - b.frame) == 1 && kotlin.math.abs(a.rate - b.rate) < .09
+            })
+            assertTrue(poses.minOf { it.rate } >= .79)
+        }
     }
 
     @Test fun bellyRollHasShortEntryAndSkipsAlreadyCompletedPostures() {
@@ -75,6 +87,7 @@ class PetPerformanceTest {
     }
 
     @Test fun performanceMeshPreservesTriangleWindingIncludingTheMouthAtFullExtension() {
+        val motion = CoatMotion(File(main, "res/raw/coat_motion.gz").inputStream(), art, bytes)
         val rig = CoatRig()
         val mesh = PointerGaze()
         val regions = PetTouchRegions(File(main, "res/raw/pet_touch_regions.gz").inputStream())
@@ -86,14 +99,18 @@ class PetPerformanceTest {
         for (action in listOf("cuddle", "call", "play_ball", "treat", "belly_up")) {
             for ((i, sample) in track(action).withIndex()) {
                 val source = clips.getValue(sample.source)
-                rig.update(i / 24.0)
-                mesh.position(0f, 0f, 512f)
-                rig.pose(mesh, regions, null, source, sample.frame, .5f, 512f, action, i + .5f)
-                for (y in 0 until n) for (x in 0 until n) {
-                    val a = y * stride + 2*x
-                    if (area(a, a+2, a+stride) <= 0f ||
-                        area(a+stride+2, a+stride, a+2) <= 0f)
-                        fail("folded mesh at $action $i ($x,$y)")
+                val unit = 512f / n
+                val bounds = (.25f * unit * unit)..(2.25f * unit * unit)
+                for (sub in floatArrayOf(0f, .25f, .5f, .75f, .99f)) {
+                    rig.update((i + sub) / 24.0)
+                    mesh.position(0f, 0f, 512f)
+                    rig.pose(mesh, regions, motion, source, sample.frame, sub, 512f, action, i + sub)
+                    for (y in 0 until n) for (x in 0 until n) {
+                        val a = y * stride + 2*x
+                        if (area(a, a+2, a+stride) !in bounds ||
+                            area(a+stride+2, a+stride, a+2) !in bounds)
+                            fail("excessive mesh compression or stretch at $action $i+$sub ($x,$y)")
+                    }
                 }
             }
         }

@@ -48,7 +48,8 @@ internal fun AnniversaryPage(voice: VoiceAction? = null) {
     val dogName = remember { PetSettings(context).name }
     val book = remember { DateBook(context) }
     val today = dateToday()
-    var dates by remember { mutableStateOf(book.marks) }
+    val desktopRevision by DesktopUpdates.revision.collectAsState()
+    var dates by remember(desktopRevision) { mutableStateOf(book.marks) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     var review by rememberSaveable { mutableStateOf(voice as? AnniversaryVoice) }
     var templateIndex by rememberSaveable { mutableIntStateOf(-1) }
@@ -64,7 +65,7 @@ internal fun AnniversaryPage(voice: VoiceAction? = null) {
     }
 
     fun replace(mark: DateMark, remove: Boolean = false) {
-        val rest = dates.filterNot { it.id == mark.id }
+        val rest = book.marks.filterNot { it.id == mark.id }
         dates = if (remove) rest else rest + mark
         book.marks = dates
         showTemplates = false
@@ -212,6 +213,7 @@ private fun DateCard(mark: DateMark, today: LocalDate, dogName: String, edit: ()
                     style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             }
         }
+        LinkedReminder("提前设个提醒", "mark_remind_${mark.id}", mark::reminderDraft)
     }
 }
 

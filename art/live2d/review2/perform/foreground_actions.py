@@ -355,6 +355,54 @@ def seat_bridge(directory, indices):
     return draw
 
 
+def floor_release(a, b, pa, pb, t):
+    """Lift a grounded forepaw over the newly revealed rear paw.
+
+    The toes overlap at takeoff. A single displacement field there would try
+    to pin and lift the same texel. Keep the chest and supporting feet in a
+    common coordinate system, and rotate the free paw around its own wrist.
+    """
+    p = pa + t * (pb - pa)
+
+    def marks(q):
+        return feature_points(np.delete(q, [12, 13, 14], axis=0))
+
+    def torso(im, pins):
+        d = field(marks(p), marks(pins))
+        return rem(im, X + d[:, :, 0], Y + d[:, :, 1])
+
+    # The seated painting has the uncovered chest, the next one the
+    # uncovered hocks. Join them within the coat, under the moving elbow.
+    chest, lower = torso(a, pa), torso(b, pb)
+    line = 321 - 12 * ease((X - 248) / 35)
+    w = ease((line - Y) / 14)
+    body = lower + w[:, :, None] * (chest - lower)
+    x = 198 + 6*t - 14*np.sin(np.pi*t)
+    y = 412 - 120*ease(t)
+
+    if t < .45:
+        # Keep the sole unscaled. Bend from the elbow into the shoulder.
+        u = X - x
+        v = Y - y
+        sx = 198 + u + (x - 198) * ease((-v - 18) / 80)
+        sy = 412 + v + (y - 412) * ease((-v - 20) / 100)
+        left = np.interp(sy, [305, 335, 370, 391, 408, 425], [166, 184, 187, 184, 172, 176])
+        right = np.interp(sy, [305, 336, 374, 415, 427], [264, 248, 234, 226, 222])
+        m = ease((sx-left+1)/3)*ease((right-sx+4)/8)*ease((sy-302)/31)
+        arm = rem(a, sx, sy)
+    else:
+        # The curled forearm follows a circular arc, never a vertical stretch.
+        angle = (1-t)*1.7
+        c, s = np.cos(angle), np.sin(angle)
+        sx = 204 + c*(X-x) - s*(Y-y)
+        sy = 292 + s*(X-x) + c*(Y-y)
+        palm = ((sx-205)/22)**2 + ((sy-292)/20)**2
+        elbow = ((sx-240)/43)**2 + ((sy-288)/31)**2
+        m = np.maximum(ease((1.12-palm)/.35), ease((1.09-elbow)/.62))
+        arm = rem(b, sx, sy)
+    return over(arm * m[:, :, None], body)
+
+
 def standing_wave(dest):
     """Raise the hips, unfold both hocks and wave above the chest.
 
@@ -368,7 +416,7 @@ def standing_wave(dest):
     seated = np.array([
         (166,149),(203,163),(165,173),(201,188),(166,209),(198,78),(248,94),
         (143,260),(263,229),(105,206),(112,233),(135,273),
-        (209,330),(206,353),(222,377),(198,413),(267,413),
+        (198,412),(206,389),(213,344),(198,413),(267,413),
         (288,345),(331,260),(401,350),(353,406),
     ], float)
     lifted = [
@@ -419,7 +467,49 @@ def standing_wave(dest):
         for frame in range(max(19, f0), f1):
             t = (frame - f0) / (f1 - f0)
             blend = ease(t) if src in ("reach","open") and dst in ("open","reach") else t
-            v = between(a, b, pa, pb, blend)
+            if src == "start":
+                v = floor_release(a, b, pa, pb, t)
+            elif dst == "end" and t:
+                v = floor_release(b, a, pb, pa, 1-t)
+            elif not t:
+                v = a
+            else:
+                # Only one owner for each contour. At the top of the wave,
+                # resample directly from the reach painting in either direction.
+                q = pa + blend * (pb - pa)
+                art, rest = poses["reach"] if "open" in (src, dst) else (
+                    (a, pa) if t < .5 else (b, pb))
+                if {src, dst} == {"gather", "up"}:
+                    # The hocks unfold above the fixed toes. Track the inner
+                    # contour of each leg separately as daylight opens up.
+                    bent = np.array([(200,390), (253,390), (259,390), (324,390),
+                                     (230,415), (235,415), (309,415)])
+                    raised = np.array([(200,380), (240,380), (262,380), (310,380),
+                                       (219,415), (242,415), (287,415)])
+                    rise = t if src == "gather" else 1-t
+                    q = np.vstack((q, bent + rise * (raised - bent)))
+                    rest = np.vstack((rest, raised if rise >= .5 else bent))
+                if {src, dst} == {"up", "reach"}:
+                    # The wrist turns over. Roll a single pad and allow the
+                    # elbow to follow instead of folding the coat over it.
+                    shift = q[12] - rest[12]
+                    q[13:15] = rest[13:15] + shift * [[.88], [.42]]
+                v = warp(art, q, rest)
+                if {src, dst} == {"up", "reach"} and art is poses["reach"][0]:
+                    # Revealed cheek fur comes from the lowered arm pose.
+                    # Do not stretch the upper border of the raised palm
+                    # into that patch while the pads turn towards us.
+                    up, low = poses["up"]
+                    torso = q.copy()
+                    torso[12:15] = low[12:15]
+                    face = warp(up, torso, low)
+                    u, h = X - q[12, 0], Y - q[12, 1]
+                    side = ease((58 - abs(u)) / 26)
+                    cheek = side * ease((-h - 14) / 8) * ease((h + 68) / 22)
+                    v += cheek[:, :, None] * (face - v)
+                    fixed = rem(art, X - shift[0], Y - shift[1])
+                    palm = ease((1.35 - (u / 25)**2 - (h / 24)**2) / .42)
+                    v += palm[:, :, None] * (fixed - v)
             Image.fromarray(straight(v)).save(dest / f"{frame:05}.webp", lossless=True, method=1, exact=True)
 
 
