@@ -27,8 +27,6 @@ import androidx.compose.ui.unit.width
 import androidx.core.app.ActivityOptionsCompat
 import androidx.test.platform.app.InstrumentationRegistry
 import com.cutedog.app.ui.CuteDogTheme
-import com.cutedog.app.ui.LifeScreen
-import com.cutedog.app.ui.LifeSection
 import com.cutedog.app.ui.milkBackground
 import org.junit.Assert.*
 import org.junit.Rule
@@ -45,6 +43,76 @@ class TripFlowTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val app = instrumentation.targetContext
 
+    @Test fun upgradeBuildsOneRangePerLegacyTripWithoutRewritingItsStops() {
+        android.database.sqlite.SQLiteDatabase.create(null).use { database ->
+            database.execSQL("CREATE TABLE stop(id INTEGER PRIMARY KEY, trip TEXT,day INTEGER,place TEXT)")
+            database.execSQL("INSERT INTO stop VALUES(11,'厦门',22,'沙坡尾'),(12,'厦门',19,'鼓浪屿'),(13,'大理',40,'洱海')")
+            TripStore.get(app).onUpgrade(database, 1, 2)
+            database.rawQuery("SELECT first_day,last_day FROM plan WHERE name='厦门'", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals(19, it.getInt(0))
+                assertEquals(22, it.getInt(1))
+            }
+            database.rawQuery("SELECT place,places FROM stop WHERE id=13", null).use {
+                assertTrue(it.moveToFirst())
+                assertEquals("洱海", it.getString(0))
+                assertEquals("[]", it.getString(1))
+            }
+        }
+    }
+
+    @Test fun chooseRangeSaveAnEmptyArchiveAddSubplacesAndRenameIndependently() {
+        assertEquals("true", InstrumentationRegistry.getArguments().getString("cuteDogDisposable"))
+        val store = TripStore.get(app)
+        val name = "Xiamen-" + UUID.randomUUID().toString().take(6)
+        val other = "西双版纳-" + UUID.randomUUID().toString().take(6)
+        val day = LocalDate.now().withDayOfMonth(4)
+        try {
+            store.savePlan(null, TripPlan(other, day, day.plusDays(2)))
+            compose.setContent {
+                CuteDogTheme {
+                    Surface(Modifier.fillMaxSize().safeDrawingPadding()) { TripPage() }
+                }
+            }
+            awaitTag("trip_switch")
+            compose.onNodeWithTag("trip_switch").performClick()
+            awaitTag("trip_create")
+            compose.onNodeWithTag("trip_create").performClick()
+            awaitTag("trip_plan_name")
+            compose.onNodeWithTag("trip_calendar_$day").performScrollTo().performClick()
+            compose.onNodeWithTag("trip_calendar_${day.plusDays(3)}").performScrollTo().performClick()
+            capture("calendar")
+            compose.onNodeWithTag("trip_plan_name").performScrollTo().performTextInput(name)
+            compose.onNodeWithTag("trip_plan_save").assertIsEnabled().performClick()
+            compose.waitUntil(10_000) { store.plans().any { it.name == name && it.dayCount == 4 } }
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+            awaitTag("trip_day_${day.plusDays(3)}")
+            compose.onNodeWithTag("trip_day_${day.plusDays(1)}").performClick()
+            compose.onNodeWithTag("trip_add").performScrollTo().performClick()
+            awaitTag("trip_place")
+            compose.onNodeWithTag("trip_place").performTextInput("Park")
+            for ((index, label) in listOf("Entrance", "Garden").withIndex()) {
+                compose.onNodeWithTag("trip_add_subplace").performScrollTo().performClick()
+                compose.onNodeWithTag("trip_sub_$index").performScrollTo().performTextInput(label)
+            }
+            compose.onNodeWithTag("trip_save").assertIsEnabled().performClick()
+            compose.waitUntil(10_000) { store.list().any { it.trip == name } }
+            val saved = store.list().single { it.trip == name }
+            assertEquals(day.plusDays(1), saved.date)
+            assertEquals(TripKind.VISIT, saved.category)
+            assertEquals(listOf("Entrance", "Garden"), saved.subplaces)
+            awaitTag("trip_stop_${saved.id}")
+            capture("visitor")
+            assertTrue(runCatching { store.savePlan(name, TripPlan(other, day, day.plusDays(3))) }.isFailure)
+            assertTrue(runCatching { store.savePlan(name, TripPlan(name, day, day)) }.isFailure)
+            store.savePlan(name, TripPlan("$name-2", day, day.plusDays(4)))
+            assertEquals(saved.copy(trip = "$name-2"), store.list().single { it.id == saved.id })
+            assertTrue(store.plans().any { it.name == other && it.dayCount == 3 })
+        } finally {
+            listOf(name, other, "$name-2").forEach(store::deleteTrip)
+        }
+    }
+
     @Test fun reviewTimesImportLocalScreenshotsAndReopenItinerary() {
         assertEquals("true", InstrumentationRegistry.getArguments().getString("cuteDogDisposable"))
         val store = TripStore.get(app)
@@ -59,9 +127,9 @@ class TripFlowTest {
         assertFalse(store.list().any { it.trip == trip })
         try {
             val lunchId = store.save(lunch)
-            val nextId = store.save(lunch.copy(date = start.plusDays(1), place = "鼓浪屿", transport = "轮渡",
+            val nextId = store.save(lunch.copy(date = start.plusDays(1), place = "鼓浪屿", category = TripKind.VISIT, transport = "轮渡",
                 start = LocalTime.of(9, 0), end = null, notes = "三丘田码头下船，沿海慢慢走。"))
-            store.save(lunch.copy(date = start.plusDays(2), place = "环岛路", transport = "骑行",
+            store.save(lunch.copy(date = start.plusDays(2), place = "环岛路", category = TripKind.VISIT, transport = "骑行",
                 start = LocalTime.of(16, 30), end = LocalTime.of(18, 0), notes = "带上水，傍晚看海。"))
             val photos = sources.mapIndexed { i, name ->
                 camera.cameraUri(name).also { uri ->
@@ -94,7 +162,7 @@ class TripFlowTest {
                     CuteDogTheme {
                         Surface(Modifier.fillMaxSize().milkBackground().safeDrawingPadding(),
                             color = androidx.compose.ui.graphics.Color.Transparent) {
-                            LifeScreen(LifeSection.TRIP, {}, voice) {}
+                            TripPage(voice.action)
                         }
                     }
                 }

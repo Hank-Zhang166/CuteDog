@@ -60,6 +60,18 @@ class ReviewedPetDeviceTest {
         fail(message)
     }
 
+    @Test fun installedAppAndLauncherBothReportDesktopAssistantName() {
+        val manager = context.packageManager
+        val info = manager.getActivityInfo(android.content.ComponentName(context, MainActivity::class.java), 0)
+        assertEquals("桌宠小助手", manager.getApplicationLabel(context.applicationInfo).toString())
+        assertTrue("Launcher needs its own resource label on upgrade", info.labelRes != 0)
+        assertEquals("桌宠小助手", info.loadLabel(manager).toString())
+        val launcher = context.getSystemService(android.content.pm.LauncherApps::class.java)
+        val entry = launcher.getActivityList(context.packageName, android.os.Process.myUserHandle()).single()
+        assertEquals(MainActivity::class.java.name, entry.componentName.className)
+        assertEquals("桌宠小助手", entry.label.toString())
+    }
+
     @Test fun finalCareAndBallClipsDecodeThroughTheInstalledPlayer() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val player = FrameClipPlayer(context)
@@ -92,13 +104,14 @@ class ReviewedPetDeviceTest {
 
     private enum class InteractionScene {
         HOME, BODY_PARTS, DOUBLE_TAP_EDGE, DESKTOP_GESTURES, AUTO_PEEK, DESKTOP_DISMISSAL, DESKTOP_MICROPHONE,
-        DISPLAY_LAYER, DIRECT_VOICE,
+        DISPLAY_LAYER, DIRECT_VOICE, REST_DOCK,
     }
 
     @Test fun floatingDogHandlesTapMenuAndDueCheckboxWithHomeInForeground() = checkInteraction(InteractionScene.HOME)
     @Test fun floatingDogRespondsToHeadPawAndTail() = checkInteraction(InteractionScene.BODY_PARTS)
     @Test fun aSecondTapJustOutsideThePaintedFurStillOpensTheMenu() = checkInteraction(InteractionScene.DOUBLE_TAP_EDGE)
     @Test fun desktopMenuFeedsTheDogAndHonorsTheDragLock() = checkInteraction(InteractionScene.DESKTOP_GESTURES)
+    @Test fun restWithOpenMenuStillDocksInHalfASecondAtTenSeconds() = checkInteraction(InteractionScene.REST_DOCK)
     @Test fun menuKeepsVoiceAndCanDisableIdleDocking() = checkInteraction(InteractionScene.AUTO_PEEK)
     @Test fun desktopMenuClosesOnTheDogAndOnTheLauncher() = checkInteraction(InteractionScene.DESKTOP_DISMISSAL)
     @SdkSuppress(minSdkVersion = 35)
@@ -388,14 +401,16 @@ class ReviewedPetDeviceTest {
             }
             tap(rect.exactCenterX(), rect.exactCenterY())
         }
-        fun playWithProp(description: String) {
-            val prop = Rect()
-            await("Interactive prop not positioned: $description", 7000) {
-                node { it.contentDescription?.toString() == description && it.isClickable }?.getBoundsInScreen(prop)
-                prop.width() > 0 && prop.height() > 0
+        fun waitForCatch() {
+            await("The single-tap ball sequence never caught a ball in flight", 6500) {
+                snapshot()?.let { it.optString("performance") == "play_ball" && it.optBoolean("ballCaught") } == true
             }
-            capture(if (description.startsWith("抛")) "ball-ready" else "snack-ready")
-            tap(prop.exactCenterX(), prop.exactCenterY())
+            capture("ball-caught")
+        }
+        fun timing(): org.json.JSONObject? {
+            val json = shell("dumpsys activity service $pkg/com.cutedog.app.pet.OverlayService").lineSequence()
+                .firstOrNull { it.contains("CUTEDOG_METRICS_JSON:") } ?: return null
+            return org.json.JSONObject(json.substringAfter("CUTEDOG_METRICS_JSON:"))
         }
         fun tapOutsideMenu(verticalTargets: List<Float> = listOf(.52f, .64f, .38f, .22f, .82f)) {
             val menu = menuBounds()
@@ -475,18 +490,18 @@ class ReviewedPetDeviceTest {
             val down = SystemClock.uptimeMillis()
             sendTouch(MotionEvent.ACTION_DOWN, down, x, y)
             SystemClock.sleep(settings.dragHoldMs + 30L)
+            val pushedAt = SystemClock.uptimeMillis()
             try {
+                // One overshooting MOVE must be sufficient, even if UP follows immediately.
                 sendTouch(MotionEvent.ACTION_MOVE, down, 2f, y)
-                SystemClock.sleep(115)
-                assertTrue("Brief contact should keep the body visible", snapshot()?.optBoolean("visible") == true)
-                sendTouch(MotionEvent.ACTION_MOVE, down, 1f, y)
-                await("Held outward drag should tuck the dog", 3500) { peekBox()?.left == 0 && dog() == null }
             } finally {
                 // WindowManager cancels the captured stream when the original body window disappears.
                 // Queue the physical release without waiting for a removed input target to consume it.
                 sendTouch(MotionEvent.ACTION_UP, down, 1f, y, sync = false)
             }
             await("Release must leave only the head visible", 2000) { peekBox()?.left == 0 && dog() == null }
+            val pushed = requireNotNull(timing()).getLong("dockStart")
+            assertTrue("An outward push must not wait for a hold ($pushedAt -> $pushed)", pushed - pushedAt in 0..245L)
             val head = requireNotNull(peekBox())
             val sx = head.exactCenterX()
             val sy = head.exactCenterY()
@@ -738,10 +753,8 @@ class ReviewedPetDeviceTest {
                     capture("menu-above-home")
                     assertEquals("Opening the menu must not also pet or cuddle", initial + 1, growth.snapshot().interactions)
                     choose("投球")
-                    assertEquals("Choosing a prop alone must not count", initial + 1, growth.snapshot().interactions)
-                    playWithProp("抛给小狗")
+                    waitForCatch()
                     await("Ball selection did not dispatch", 5_000) { growth.snapshot().interactions == initial + 2 }
-                    waitForClip("hop")
                     choose("站起来")
                     waitForClip("wave")
                     val grounded = bounds().top
@@ -796,8 +809,8 @@ class ReviewedPetDeviceTest {
                         val down = SystemClock.uptimeMillis()
                         sendTouch(MotionEvent.ACTION_DOWN, down, x, y)
                         try {
-                            SystemClock.sleep(260)
-                            assertEquals(frames, voice.frames.get())
+                            SystemClock.sleep(760)
+                            assertEquals("Recording before the one-second deadline", frames, voice.frames.get())
                             await("No live microphone indicator or audio on head=$head", 6000) {
                                 namedMenuWindow("CuteDog voice recording") != null &&
                                     voice.frames.get() >= frames + 6 && voice.hasRecording(true)
@@ -887,13 +900,15 @@ class ReviewedPetDeviceTest {
                     assertFirstMenuPage(assertBoundedOverlay(launcher))
                     capture("menu-above-launcher")
                     choose("喂食")
-                    playWithProp("喂给小狗")
-                    waitForClip("happy")
+                    await("Feeding never reached the joyful finish", 8200) {
+                        snapshot()?.let { it.optString("performance") == "treat" &&
+                            it.optString("displayedClip") in setOf("hop", "happy", "excited") } == true
+                    }
+                    capture("snack-joy")
                     assertTrue("Feeding must leave the ball action available",
                         label("投球")?.let { it.isEnabled && it.isClickable } == true)
                     choose("投球")
-                    playWithProp("抛给小狗")
-                    waitForClip("hop")
+                    waitForCatch()
                     assertNotNull("The menu should accept a second action without reopening", label("喂食"))
                     tapOutsideMenu()
                     await("Outside tap did not release the desktop after both actions", 5000) {
@@ -912,6 +927,31 @@ class ReviewedPetDeviceTest {
                     return@use
                 }
                 if (checkLayer) return@use
+                if (scene == InteractionScene.REST_DOCK) {
+                    touchDog(true)
+                    awaitMenuInput()
+                    choose("陪我休息")
+                    val released = SystemClock.uptimeMillis()
+                    await("The dog did not lie down", 8700) {
+                        snapshot()?.optString("displayedClip") in setOf("lie", "lie_idle", "side_lie", "side_lie_idle",
+                            "fall_asleep", "sleep", "curl", "curl_idle")
+                    }
+                    assertNotNull("Do not close the panel on selecting rest", namedMenuWindow())
+                    capture("rest-before-dock")
+                    await("Resting with the panel open must still dock", 11000) { namedMenuWindow(PEEK_WINDOW) != null }
+                    await("The head must finish emerging", 2500) { (timing()?.optLong("dockEnd") ?: 0) > released }
+                    val result = requireNotNull(timing())
+                    val start = result.getLong("dockStart")
+                    val end = result.getLong("dockEnd")
+                    val due = result.getLong("idleDeadline")
+                    assertTrue("Scheduled for $due after touch $released", due - released in 9650L..10250L)
+                    assertTrue("Actual launch $start, due $due", start - due in 0L..200L)
+                    assertTrue("Peek took ${end-start} ms", end - start in 0L..500L)
+                    assertNull("Idle panel still intercepts outside touches", namedMenuWindow(OUTSIDE_TOUCH_WINDOW))
+                    android.util.Log.i("CuteDogDock", "rest idle=${start - released} jump=${end-start} total=${end-released}")
+                    capture("rest-after-dock")
+                    return@use
+                }
                 if (scene == InteractionScene.AUTO_PEEK) {
                     touchDog(true)
                     awaitMenuInput()

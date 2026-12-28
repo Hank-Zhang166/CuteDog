@@ -36,8 +36,18 @@ internal class PetMenuView(
     name: String,
     onAction: (String) -> Unit,
     voiceReady: () -> Boolean,
-    private val onMicPress: () -> Unit = {},
 ) : ScrollView(context) {
+    internal var onContact: ((Boolean) -> Unit)? = null
+    internal val voiceActive get() = holding || stop.visibility == View.VISIBLE
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> onContact?.invoke(true)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onContact?.invoke(false)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     private val panel = LinearLayout(context)
     private val header = LinearLayout(context)
     private val heading = TextView(context)
@@ -165,7 +175,6 @@ internal class PetMenuView(
 
     private fun pressMic() {
         if (holding) return
-        onMicPress()
         stop.visibility = View.GONE
         holding = voice.start()
         if (holding) {
@@ -327,8 +336,11 @@ internal class PetMenuView(
     fun place(viewport: Rect, dog: Rect): Rect? {
         val margin = dp(8)
         val safe = Rect(viewport).apply { inset(margin, margin) }
+        // The body window rises by up to 80/512 of its side. Keep the
+        // catch, ear tips and raised forepaws clear of the panel as well.
+        val jumpSpace = (dog.height() * .16f).toInt()
         val areas = listOf(
-            Gravity.TOP to Rect(safe.left, safe.top, safe.right, minOf(safe.bottom, dog.top - margin)),
+            Gravity.TOP to Rect(safe.left, safe.top, safe.right, minOf(safe.bottom, dog.top - margin - jumpSpace)),
             Gravity.BOTTOM to Rect(safe.left, maxOf(safe.top, dog.bottom + margin), safe.right, safe.bottom),
             Gravity.LEFT to Rect(safe.left, safe.top, minOf(safe.right, dog.left - margin), safe.bottom),
             Gravity.RIGHT to Rect(maxOf(safe.left, dog.right + margin), safe.top, safe.right, safe.bottom),
@@ -355,7 +367,13 @@ internal class PetMenuView(
                 panel.addView(mic, 1, LinearLayout.LayoutParams(-1, -2))
             }
             (header.layoutParams as LinearLayout.LayoutParams).bottomMargin = if (compact) 0 else dp(6)
-            panel.setPadding(dp(12), dp(if (compact) 6 else 8), dp(12), dp(if (compact) 6 else 12))
+            val gap = dp(if (compact) 1 else 2)
+            actions.forEach { button ->
+                (button.layoutParams as LinearLayout.LayoutParams).setMargins(dp(3), gap, dp(3), gap)
+            }
+            val inset = dp(if (compact) 1 else 5)
+            status.setPadding(dp(4), inset, dp(4), inset)
+            panel.setPadding(dp(12), dp(if (compact) 4 else 8), dp(12), dp(if (compact) 4 else 12))
         }
         val left = when (side) {
             Gravity.LEFT -> area.right - width

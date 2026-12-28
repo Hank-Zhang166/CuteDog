@@ -15,12 +15,12 @@ import kotlin.math.roundToInt
 /** Layout from the itinerary itself. No screen capture, hidden LazyColumn rows or giant bitmap. */
 internal suspend fun renderTripPng(
     store: TripStore, rows: List<TripStop>, photos: Boolean, output: OutputStream,
-    progress: suspend (Float) -> Unit = {}
+    singleDay: Boolean = false, progress: suspend (Float) -> Unit = {}
 ) = withContext(Dispatchers.IO) {
     require(rows.isNotEmpty() && rows.all { it.trip == rows.first().trip })
     val sorted = rows.sortedWith(compareBy<TripStop>({ it.date }, { it.start == null }, { it.start }, { it.id }))
     val book = TravelPoster(store, photos)
-    book.arrange(sorted)
+    book.arrange(sorted, if (singleDay) null else store.plans().firstOrNull { it.name == sorted.first().trip })
     book.write(output, progress)
 }
 
@@ -65,10 +65,10 @@ private class TravelPoster(private val store: TripStore, private val photos: Boo
         return top + layout.height
     }
 
-    suspend fun arrange(rows: List<TripStop>) {
+    suspend fun arrange(rows: List<TripStop>, plan: TripPlan?) {
         val days = rows.groupBy { it.date }
         val fmt = DateTimeFormatter.ofPattern("yyyy.MM.dd", Locale.CHINA)
-        val range = listOf(rows.first().date, rows.last().date).distinct().joinToString("   —   ") { it.format(fmt) }
+        val range = listOf(plan?.start ?: rows.first().date, plan?.end ?: rows.last().date).distinct().joinToString("   —   ") { it.format(fmt) }
         val top = paragraph(rows.first().trip, 76, 131, 662, 62, ink, true)
         val cover = maxOf(top + 114, 350)
         pieces.add(0, Piece(0, cover + 6) {
@@ -86,19 +86,20 @@ private class TravelPoster(private val store: TripStore, private val photos: Boo
         })
         var y = cover + 48
         val header = DateTimeFormatter.ofPattern("M 月 d 日  EEEE", Locale.CHINA)
-        days.entries.forEachIndexed { index, (date, stops) ->
+        days.forEach { (date, stops) ->
+            val index = (date.toEpochDay() - (plan?.start ?: rows.first().date).toEpochDay()).toInt()
             val start = y
             at(y, y + 91) {
                 card(47, start, 221, start + 70, 35f, teal)
                 drawText("DAY " + (index + 1).toString().padStart(2, '0'), 134f, start + 47f,
-                    type(31, white, true).apply { textAlign = Paint.Align.CENTER })
+                    type(if (index < 999) 31 else 25, white, true).apply { textAlign = Paint.Align.CENTER })
                 drawText(date.format(header), 250f, start + 50f, type(42, ink, true))
                 drawText("共 ${stops.size} 站", 1024f, start + 47f, type(31, coffee).apply { textAlign = Paint.Align.RIGHT })
             }
             y += 100
             stops.forEachIndexed { number, stop ->
                 currentCoroutineContext().ensureActive()
-                y = drawStop(stop, number + 1, number == stops.lastIndex, y)
+                y = drawStop(stop, number + 1, y)
             }
             y += 24
         }
@@ -142,12 +143,12 @@ private class TravelPoster(private val store: TripStore, private val photos: Boo
         }
     }
 
-    private fun drawStop(item: TripStop, number: Int, last: Boolean, top: Int): Int {
+    private fun drawStop(item: TripStop, number: Int, top: Int): Int {
         val layer = pieces.size
-        val x = 162
+        val x = 183
         val width = 832
         var y = top + 28
-        val clock = item.timeText
+        val clock = "${number.toString().padStart(2, '0')} · ${item.category.label}"
         val timeStyle = type(35, teal, true)
         val timeWidth = timeStyle.measureText(clock).roundToInt()
         at(y, y + 56) { drawText(clock, x.toFloat(), top + 66f, timeStyle) }
@@ -162,6 +163,9 @@ private class TravelPoster(private val store: TripStore, private val photos: Boo
         }
         y += 62
         y = paragraph(item.place, x, y, width, 44, ink, true)
+        if (item.subplaces.isNotEmpty()) {
+            y = paragraph(item.subplaces.joinToString("  →  "), x, y + 13, width, 34, teal)
+        }
         if (!alongside && transport.isNotBlank()) {
             y = paragraph("交通  ·  $transport", x, y + 12, width, 32, teal)
         }
@@ -184,13 +188,18 @@ private class TravelPoster(private val store: TripStore, private val photos: Boo
         val bottom = y + 35
         val after = bottom + 28
         pieces.add(layer, Piece(top, after) {
-            if (!last) drawRect(71f, top + 42f, 75f, after.toFloat(), fill(0xFFCDDAD1.toInt()))
-            if (number > 1) drawRect(71f, top.toFloat(), 75f, top + 52f, fill(0xFFCDDAD1.toInt()))
-            drawCircle(73f, top + 53f, 31f, fill(0xFFFBE1C4.toInt()))
-            drawText(number.toString(), 73f, top + 63f, type(if (number < 100) 29 else 23, copper, true)
+            val timeStyle = type(32, teal, true).apply { textAlign = Paint.Align.CENTER }
+            drawText(item.start?.format(TripStop.clockFormat) ?: "待定", 75f, top + 48f, timeStyle)
+            drawText(item.end?.format(TripStop.clockFormat) ?: "待定", 75f, bottom - 17f, timeStyle)
+            if (item.crossesMidnight) drawText("次日", 75f, bottom - 57f, type(25, copper)
                 .apply { textAlign = Paint.Align.CENTER })
-            card(121, top + 7, 1035, bottom + 7, 40f, 0x11000000)
-            card(121, top, 1035, bottom, 40f, white)
+            val lineEnd = bottom - if (item.crossesMidnight) 95f else 67f
+            drawRect(73f, top + 74f, 77f, lineEnd, fill(0xFFBBD4C9.toInt()))
+            drawCircle(75f, top + 74f, 8f, fill(teal))
+            drawCircle(75f, lineEnd, 8f, fill(teal))
+            drawCircle(75f, lineEnd, 4f, fill(paper))
+            card(145, top + 7, 1050, bottom + 7, 40f, 0x11000000)
+            card(145, top, 1050, bottom, 40f, white)
         })
         return after
     }

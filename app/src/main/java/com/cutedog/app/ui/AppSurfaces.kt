@@ -53,6 +53,8 @@ internal fun Modifier.arrive(page: Any?, delay: Int = 0): Modifier {
     }
 }
 
+internal fun navTag(index: Int) = if (index == 1) "life_trip" else "nav_$index"
+
 @Composable
 internal fun BottomTabs(labels: List<String>, active: Int, choose: (Int) -> Unit) {
     val c = MaterialTheme.colorScheme
@@ -72,7 +74,7 @@ internal fun BottomTabs(labels: List<String>, active: Int, choose: (Int) -> Unit
                 val ink by animateColorAsState(if (selected) c.onPrimary else c.onSurfaceVariant,
                     tween(if (quiet) 0 else 160), label = "导航文字")
                 val zoom by animateFloatAsState(if (selected && !quiet) 1.08f else 1f, label = "导航图标")
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(28.dp)).testTag("nav_$index")
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(28.dp)).testTag(navTag(index))
                     .selectable(selected, role = Role.Tab, onClick = { choose(index) })
                     .heightIn(min = 58.dp).padding(vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {

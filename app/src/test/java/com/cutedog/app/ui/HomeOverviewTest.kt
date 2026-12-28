@@ -20,13 +20,31 @@ class HomeOverviewTest {
         assertFalse(memoHint(emptyList(), now).urgent)
     }
 
+    @Test fun nearestFiveIncludeLaterWeeksAndSkipCompletedRecords() {
+        val entries = listOf(29, 11, 9, -43, 4, 0, 24).map { day ->
+            Reminder(title = "$day", dueAt = now.plusDays(day.toLong()).toInstant().toEpochMilli(),
+                completed = day == 0)
+        }
+        assertEquals(listOf("4", "9", "11", "24", "29"),
+            nearestReminders(entries, now.toInstant().toEpochMilli()).map { it.title })
+    }
+
+    @Test fun upcomingDaysUseCalendarMonthsAcrossYearBoundaries() {
+        val start = LocalDate.of(2026, 12, 31)
+        val near = DateMark(LocalDate.of(1990, 1, 8))
+        val last = DateMark(LocalDate.of(2000, 1, 31))
+        val after = DateMark(LocalDate.of(2027, 2, 1))
+        assertEquals(listOf(near, last), upcomingMarks(listOf(last, after, near), start))
+    }
+
     @Test fun nearestDatesKeepLettersPrivateAndCountTies() {
         val leap = DateMark(LocalDate.of(2000, 2, 29), DateKind.BIRTHDAY, "生日", letter = "私密留言")
         val same = DateMark(today, DateKind.ANNIVERSARY, "纪念日")
         val later = DateMark(today.plusDays(4), title = "旅行")
         val hint = anniversaryHint(listOf(later, leap, same), now)
         assertEquals(HomeHint("就是今天", "生日 等 2 个日子", true), hint)
-        assertNull(anniversaryHint(listOf(later), now.minusDays(5)).detail)
+        assertEquals("旅行", anniversaryHint(listOf(later), now.minusDays(5)).detail)
+        assertNull(anniversaryHint(listOf(later), now.minusMonths(1)).detail)
     }
 
     @Test fun untouchedExamplesDoNotGeneratePackingAlerts() {

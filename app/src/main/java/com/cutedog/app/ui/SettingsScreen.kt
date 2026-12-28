@@ -200,11 +200,24 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, openGreeting: 
                     Box(Modifier.size(58.dp).background(Brush.linearGradient(listOf(colors.surfaceBright, colors.tertiaryContainer)),
                         RoundedCornerShape(22.dp)), contentAlignment = Alignment.Center) { PawMark(Modifier.size(44.dp)) }
                 }
+                Button(onClick = ::prepareMicrophone,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp).coffeeButton(22.dp)
+                        .testTag("pet_microphone"),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = colors.onPrimary)) {
+                    Icon(painterResource(R.drawable.ic_pet_microphone), null, modifier = Modifier.size(30.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("启用桌宠麦克风", style = MaterialTheme.typography.titleMedium)
+                        Text("按住小狗 1 秒说话", style = MaterialTheme.typography.bodySmall,
+                            color = colors.onPrimary.copy(alpha = .85f))
+                    }
+                }
                 Column(Modifier.fillMaxWidth().creamCard(22.dp).padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Button(onClick = startOverlay,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).coffeeButton()
+                    FilledTonalButton(onClick = startOverlay,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)
                             .testTag("pet_start"),
-                        shape = RoundedCornerShape(18.dp), colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = colors.onPrimary)) {
+                        shape = RoundedCornerShape(18.dp)) {
                         Text(when {
                             !overlay -> "授权悬浮窗并召唤"
                             else -> "召唤小狗"
@@ -272,13 +285,12 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, openGreeting: 
                             TextButton(onClick = { helpVisible = true }) { Text("查看互动方式") }
                         }
                         SettingPart.VOICE -> SoftCard(Modifier.fillMaxWidth()) {
-                            Text("原地按住小狗 0.5 秒，看到麦克风再说话。也可以直接按住菜单里的麦克风。",
+                            Text("原地按住小狗 1 秒，看到麦克风再说话。也可以直接按住菜单里的麦克风。",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                             Text("“明天九点提醒我，明晚五点开会”", style = MaterialTheme.typography.titleMedium,
                                 modifier = Modifier.fillMaxWidth().background(colors.surfaceContainer, RoundedCornerShape(16.dp)).padding(14.dp))
                             Text("本次语音由豆包听写。修改记录前会打开对应页面，核对后再保存。",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                            FilledTonalButton(onClick = ::prepareMicrophone, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) { Text("启用桌宠麦克风") }
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                                 TextButton(onClick = { voiceExamples = true }) { Text("指令示例") }
                                 TextButton(onClick = { aiSettings = true }) { Text("模型服务设置") }
@@ -338,9 +350,9 @@ internal fun SettingsScreen(onNotificationPermission: () -> Unit, openGreeting: 
     if (aiSettings) AiSettingsDialog { aiSettings = false }
     if (helpVisible) SettingsHelp("和小狗相处的小方法", "知道啦", { helpVisible = false },
         "召唤小狗" to "允许悬浮窗后，打开桌宠小助手会自动召唤小狗。轻点贴边的脑袋就能叫它回来。",
-        "轻点和移动" to "轻点腿，小狗会抬起那只爪子。按住 0.2 秒后拖动，贴边时也能拖动。移到边缘继续向外推住 0.3 秒就能贴边。",
-        "双击打开菜单" to "喂食、玩球或按住麦克风说话。菜单里可关闭 10 秒自动贴边。点菜单外收起，点提醒旁的勾选框完成待办。",
-        "说出日常指令" to "按住小狗不动 0.5 秒，看到麦克风再说话，松手发送。豆包听写本次语音，修改记录前请核对并保存。")
+        "轻点和移动" to "轻点腿，小狗会抬起那只爪子。按住 0.2 秒后拖动，贴边时也能拖动。移到边缘继续向外轻推就能贴边。",
+        "双击打开菜单" to "点喂食或投球，小狗会自己吃零食、跳起来接球。菜单里可关闭 10 秒自动贴边。点菜单外收起，点提醒旁的勾选框完成待办。",
+        "说出日常指令" to "按住小狗不动 1 秒，看到麦克风再说话，松手发送。豆包听写本次语音，修改记录前请核对并保存。")
     if (policyVisible) SettingsHelp("你的数据，由你决定", "知道了", { policyVisible = false },
         "本机记录" to "无需登录。七项日常工具可离线使用。应用不会读取通讯录、位置、其他应用的内容或屏幕。备忘录备份不含其他六项记录。",
         "语音与指令" to "按住说话时，录音实时发送给豆包听写。抽菜时，仅把抽中的菜名和播报短句交给豆包朗读，不会上传候选菜单。「朗读日常查询结果」默认关闭。主动开启后，豆包可朗读行程、待办、清单或纪念日的简短回答。经期与物品位置详情只显示在本机。修改日常记录前会打开草稿供你确认。指令保存在本机聊天记录里，后续对话不会再发送这些指令。",

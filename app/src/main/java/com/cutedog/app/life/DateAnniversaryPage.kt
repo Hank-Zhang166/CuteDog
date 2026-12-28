@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -30,7 +31,7 @@ import com.cutedog.app.pet.PetSettings
 import com.cutedog.app.ui.creamCard
 import java.time.LocalDate
 
-private data class DateTemplate(val kind: DateKind, val title: String, val letter: String)
+internal data class DateTemplate(val kind: DateKind, val title: String, val letter: String)
 
 private val templates = listOf(
     DateTemplate(DateKind.COUPLE, "在一起的第一天", "从那天起，每次遇到好玩的事，我都想先讲给你听。"),
@@ -70,7 +71,7 @@ internal fun AnniversaryPage(voice: VoiceAction? = null) {
         close()
     }
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp, 8.dp, 18.dp, 28.dp),
+    LazyColumn(Modifier.fillMaxSize().testTag("anniversary_list"), contentPadding = PaddingValues(18.dp, 8.dp, 18.dp, 28.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             if (dates.isEmpty()) {
@@ -100,6 +101,7 @@ internal fun AnniversaryPage(voice: VoiceAction? = null) {
         items(sorted, key = { it.id }) { mark ->
             Box(Modifier.animateItem()) { DateCard(mark, today, dogName) { editing = mark.id } }
         }
+        item(key = "companion") { com.cutedog.app.ui.CompanionMilestone() }
         if (dates.isNotEmpty()) item {
             Text("仅保存在本机，点卡片可修改或删除。", style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant)
@@ -214,7 +216,7 @@ private fun DateCard(mark: DateMark, today: LocalDate, dogName: String, edit: ()
 }
 
 @Composable
-private fun AnniversaryEditor(
+internal fun AnniversaryEditor(
     original: DateMark?, today: LocalDate, dogName: String, review: AnniversaryVoice?,
     template: DateTemplate?, close: () -> Unit,
     save: (DateMark) -> Unit, delete: (DateMark) -> Unit

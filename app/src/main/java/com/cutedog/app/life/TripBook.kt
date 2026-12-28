@@ -27,6 +27,31 @@ internal data class TripQuery(val day: LocalDate? = null) : VoiceAction {
     override val page = "trip"
 }
 
+internal data class TripPlan(val name: String, val start: LocalDate, val end: LocalDate) : Serializable {
+    init { require(name.isNotBlank() && name.length <= 40 && start <= end) }
+    val dayCount get() = (end.toEpochDay() - start.toEpochDay() + 1L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    fun dayIndex(date: LocalDate) = (date.toEpochDay() - start.toEpochDay()).coerceIn(0L, dayCount - 1L).toInt()
+}
+
+internal fun List<TripPlan>.nearestPlan(today: LocalDate): TripPlan? =
+    filter { today in it.start..it.end }.maxByOrNull { it.start }
+        ?: filter { it.start > today }.minByOrNull { it.start }
+        ?: maxByOrNull { it.end }
+
+internal enum class TripKind(val label: String) {
+    VISIT("游玩"), FOOD("早午晚饭"), TRANSIT("通勤"), STAY("住宿");
+
+    companion object {
+        // Only used for older entries or a new voice proposal. A saved choice always wins.
+        fun suggest(place: String) = when {
+            listOf("住宿", "民宿", "酒店", "旅馆", "宾馆", "青旅", "客栈", "入住", "退房").any(place::contains) -> STAY
+            listOf("早餐", "午餐", "晚餐", "早饭", "午饭", "晚饭", "夜宵", "餐厅", "面馆", "咖啡", "火锅", "沙茶面", "饭店", "小吃").any(place::contains) -> FOOD
+            listOf("航班", "坐车", "火车站", "机场", "动车", "高铁", "转车", "地铁站", "航站楼", "通勤").any(place::contains) -> TRANSIT
+            else -> VISIT
+        }
+    }
+}
+
 internal data class TripStop(
     val id: Long = 0,
     val trip: String,
@@ -36,14 +61,19 @@ internal data class TripStop(
     val end: LocalTime? = null,
     val transport: String = "",
     val notes: String = "",
-    val photos: List<String> = emptyList()
+    val photos: List<String> = emptyList(),
+    val category: TripKind = TripKind.suggest(place),
+    val subplaces: List<String> = emptyList()
 ) : Serializable {
     fun validated(): TripStop {
         val row = copy(trip = trip.trim(), place = place.trim(), transport = transport.trim(), notes = notes.trim(),
+            subplaces = subplaces.map { it.trim() }.filter { it.isNotEmpty() },
             start = start?.truncatedTo(ChronoUnit.MINUTES), end = end?.truncatedTo(ChronoUnit.MINUTES))
         require(row.id >= 0 && row.trip.length in 1..40 && row.place.length in 1..120)
         require(row.transport.length <= 100 && row.notes.length <= 2_000)
         require(row.end == null || (row.start != null && row.start != row.end))
+        require(row.subplaces.size <= MAX_SUBPLACES && row.subplaces.all { it.length <= 120 })
+        require(row.category == TripKind.VISIT || row.subplaces.isEmpty())
         require(photos.size <= MAX_PHOTOS && photos.distinct().size == photos.size)
         return row
     }
@@ -60,6 +90,7 @@ internal data class TripStop(
 
     companion object {
         const val MAX_PHOTOS = 12
+        const val MAX_SUBPLACES = 50
         val clockFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
     }
 }

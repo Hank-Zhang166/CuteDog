@@ -31,12 +31,6 @@ internal class PointerGaze {
         targetYaw = (u.coerceIn(0f, 1f) - .5f) * .42f
         targetPitch = (v.coerceIn(0f, 1f) - .5f) * .36f
     }
-    /** A small object draws a faster, stronger response than a stroke across the fur. */
-    fun follow(u: Float, v: Float) {
-        if (!u.isFinite() || !v.isFinite()) return
-        targetYaw = (.66f * (u - .24f)).coerceIn(-.32f, .32f)
-        targetPitch = (.81f * (v - .36f)).coerceIn(-.32f, .32f)
-    }
     fun release() { targetYaw = 0f; targetPitch = 0f }
     fun reset() { release(); yaw = 0f; pitch = 0f }
 

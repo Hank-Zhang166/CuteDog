@@ -25,47 +25,41 @@ internal enum class Rim(val x: Int, val y: Int, val tilt: Float) {
     }
 }
 
-/** Deadline runs even when Android stops sending MOVE at the physical display limit. */
+/** The finger must actually be moving out, even if a clamped axis still has overshoot. */
 internal class EdgePush {
-    var side: Rim? = null
-        private set
-    var deadline = 0L
-        private set
-    private var furthest = 0f
-
-    fun reset() { side = null; deadline = 0; furthest = 0f }
-
-    fun sample(p: Point, target: Point, box: Box, threshold: Float, now: Long) {
-        val sideNow = Rim.entries.filter { it.anchor(p, box).distance(p) <= 1f }
-            .maxByOrNull { it.pressure(p, target) }
-        val pressure = sideNow?.pressure(p, target) ?: 0f
-        if (sideNow == null || pressure < threshold || sideNow == side && furthest - pressure > threshold) {
-            reset()
-            return
-        }
-        if (side != sideNow) {
-            side = sideNow
-            deadline = now + PUSH_MS
-            furthest = pressure
-        } else furthest = maxOf(furthest, pressure)
+    private var previous: Point? = null
+    fun start(point: Point) { previous = point }
+    fun reset() { previous = null }
+    fun sample(p: Point, target: Point, box: Box): Rim? {
+        val last = previous ?: p
+        previous = target
+        return Rim.entries.asSequence().filter { side ->
+            side.anchor(p, box).distance(p) <= .51f && side.pressure(p, target) > 0f &&
+                side.pressure(last, target) > 0f
+        }.maxByOrNull { it.pressure(last, target) }
     }
-    fun ready(now: Long): Rim? = side?.takeIf { now >= deadline }
-
-    companion object {
-        const val IDLE_MS = 10_000L
-        const val PUSH_MS = 300L
-    }
+    companion object { const val IDLE_MS = 10_000L }
 }
 
 /** Launch distance and height use the same air time. The last portion passes outside the rim. */
 internal object EdgeLeap {
+    // One real-time timeline for the anticipation, flight and head reveal.
+    // Leave room for the final WindowManager traversal on 60 Hz and slower screens.
+    const val LOAD_MS = 68L
+    const val VANISH_MS = 264L
+    const val DOCK_MS = 410L
+    fun flight(ms: Long) = ((ms - LOAD_MS).toFloat() / (VANISH_MS - LOAD_MS)).coerceIn(0f, 1f)
+    fun reveal(ms: Long): Float {
+        val rest = 1f - ((ms - VANISH_MS).toFloat() / (DOCK_MS - VANISH_MS)).coerceIn(0f, 1f)
+        return 1f - rest * rest * (1.6f * rest - .6f)
+    }
     data class Pose(val center: Point, val slip: Float, val pitch: Float)
     fun pose(home: Point, anchor: Point, rim: Rim, side: Float, t: Float): Pose {
         val phase = t.coerceIn(0f, 1f)
         val full = home.distance(anchor) + side * 1.03f
         val distance = full * phase
         val inside = minOf(distance, home.distance(anchor))
-        val arc = side * (if (rim == Rim.TOP) .12f else .36f) * 4f * phase * (1f - phase)
+        val arc = side * (if (rim == Rim.TOP) .12f else .33f) * 4f * phase * (1f - phase)
         val center = Point(home.x + rim.x * inside, home.y + rim.y * inside - arc)
         val pitch = if (rim.x == 0) 0f else rim.x * (phase - .5f) * 18f * kotlin.math.sin(Math.PI * phase).toFloat()
         return Pose(center, distance - inside, pitch)

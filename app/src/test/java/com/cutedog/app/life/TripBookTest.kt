@@ -57,4 +57,31 @@ class TripBookTest {
         assertEquals(next, listOf(today, tentative, next).nextScheduledStop(now))
         assertNull(listOf(today, tentative).nextScheduledStop(now))
     }
+
+    @Test fun rangeIncludesEmptyDaysAndTheNearestArchiveHasAPredictableOrder() {
+        val prior = TripPlan("冬天", day.minusDays(10), day.minusDays(9))
+        val active = TripPlan("厦门", day.minusDays(1), day.plusDays(1))
+        val future = TripPlan("西双版纳", day.plusDays(3), day.plusDays(5))
+        val archives = listOf(future, prior, active)
+        assertEquals(3, active.dayCount)
+        assertEquals(1, active.dayIndex(day))
+        assertEquals(0, active.dayIndex(prior.start))
+        assertEquals(2, active.dayIndex(future.end))
+        assertEquals(active, archives.nearestPlan(day))
+        assertEquals(future, archives.nearestPlan(day.plusDays(2)))
+        assertEquals(future, archives.nearestPlan(day.plusDays(20)))
+        assertNull(emptyList<TripPlan>().nearestPlan(day))
+        assertTrue(runCatching { TripPlan("无效", day, day.minusDays(1)) }.isFailure)
+    }
+
+    @Test fun categoriesAndChildrenKeepOnlyUserEnteredStopsInOrder() {
+        assertEquals(TripKind.FOOD, TripDraft("海边咖啡店").asStop("厦门", day).category)
+        assertEquals(TripKind.STAY, TripKind.suggest("回酒店"))
+        assertEquals(TripKind.TRANSIT, TripKind.suggest("高铁去机场"))
+        val sites = stop.copy(subplaces = listOf(" 雨林世界 ", "", "多肉植物区"))
+        assertEquals(listOf("雨林世界", "多肉植物区"), sites.validated().subplaces)
+        assertTrue(runCatching { sites.copy(category = TripKind.STAY).validated() }.isFailure)
+        assertTrue(runCatching { sites.copy(subplaces = List(51) { "站点" }).validated() }.isFailure)
+        assertTrue(stop.validated().subplaces.isEmpty())
+    }
 }

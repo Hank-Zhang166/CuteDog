@@ -66,13 +66,13 @@ internal fun OnboardingScreen(onFinish: () -> Unit) {
                                 }
                             }
                             Text("第一次见面", style = MaterialTheme.typography.titleMedium)
-                            Text("备忘录、旅行计划、今天吃什么……七个小工具都在首页最上方，没有网络也能用。想让我陪在屏幕上，去「小狗」里设置就好。",
+                            Text("首页可以记待办、看纪念日，也能抽签选餐。点底部的「旅行计划」安排行程。想让我陪在屏幕上，去「小狗」里设置就好。",
                                 style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                         }
                         1 -> IntroCard(LifeSection.MEMO, "试着这样说", "“明天九点提醒我，明晚五点开会。”",
                             "明天 09:00 提醒，17:00 开会。需要通知时再授权。")
-                        2 -> IntroCard(LifeSection.CHECKLIST, "双击小狗打开菜单", "可以玩球、喂食、用麦克风说话，或关闭自动贴边。点菜单外收起。",
-                            "按住 0.2 秒后拖动，原地按住 0.5 秒说话，贴边时也一样。")
+                        2 -> IntroCard(LifeSection.CHECKLIST, "双击小狗打开菜单", "点一下就能投球、喂食，也可按住麦克风说话，或关闭自动贴边。点菜单外收起。",
+                            "按住 0.2 秒后拖动，原地按住 1 秒说话，贴边时也一样。")
                         3 -> IntroCard(LifeSection.ITEMS, "语音指令保存在本机", "按住说话时，豆包会实时听写本次语音。",
                             "识别出的指令留在本机聊天记录里，后续对话会跳过这些指令。")
                         4 -> {

@@ -30,7 +30,7 @@ $info | Select-Object applicationId,versionName,versionCode,debuggable,signerCer
 
 | 预览版本 | 安装包 |
 | --- | --- |
+| 0.2.1-preview.16 | [下载 APK](https://github.com/Hank-Zhang166/CuteDog/releases/download/v0.2.1-preview.16/CuteDog-0.2.1-preview.16.apk) |
 | 0.2.1-preview.15 | [下载 APK](https://github.com/Hank-Zhang166/CuteDog/releases/download/v0.2.1-preview.15/CuteDog-0.2.1-preview.15.apk) |
 | 0.2.1-preview.14 | [下载 APK](https://github.com/Hank-Zhang166/CuteDog/releases/download/v0.2.1-preview.14/CuteDog-0.2.1-preview.14.apk) |
-| 0.2.1-preview.13 | [下载 APK](https://github.com/Hank-Zhang166/CuteDog/releases/download/v0.2.1-preview.13/CuteDog-0.2.1-preview.13.apk) |
 这三个版本的应用 ID 均为 `com.cutedog.app.motionpreview`。preview.15 起显示为「桌宠小助手」，沿用已有应用 ID 和签名。要测试旧版升级到新版，请在本机独立的 Android 15 模拟器中按版本从低到高安装，勿在个人手机上卸载或降级。

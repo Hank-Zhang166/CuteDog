@@ -34,6 +34,17 @@ class PetView(context: Context) : View(context) {
         set(value) {
             if (field !== value) { field = value; invalidate() }
         }
+    internal val dockClip get() = rigFrame?.clipId
+    internal fun parkedAtRim() {
+        rigPlayer?.resetAtRim()
+        brain.pendingTarget?.let(brain::requestRejected)
+        rigFrame = null
+        observedFrame = null
+        drawnFrame = null
+        smoothDrawing = false
+        interactionAge = 0f
+        lastDecisionFrame = null
+    }
     internal val edgeFace get() = rigPlayer?.edgeFace
     internal val hopFrame: Float? get() = rigFrame?.takeIf { it.clipId == "hop" && it.bitmap != null }?.let {
         it.frameIndex + (rigPlayer?.progress ?: 0f)
@@ -133,6 +144,7 @@ class PetView(context: Context) : View(context) {
     private var secondTap = false
     private val pointerGaze = PointerGaze()
     private val coat = CoatRig()
+    private val ball = CatchBall()
     private val padEdge = Path()
     private var smoothDrawing = false
     private var drawnFrame: ClipPlaybackFrame? = null
@@ -203,7 +215,7 @@ class PetView(context: Context) : View(context) {
                 val clip = player.manifest?.clips?.get(frame.clipId)
                 smoothDrawing = clip != null && frame.bitmap != null && !frame.loading && !frame.travelBlocked &&
                     frame.error == null && !settings.reducedMotion && !settings.lowPower && !power.isPowerSaveMode &&
-                    (clip.variantOf ?: clip.id) !in CoatRig.idleClips && coat.canAnimate(clip)
+                    ((clip.variantOf ?: clip.id) !in CoatRig.idleClips || player.performance.action != null) && coat.canAnimate(clip)
                 // Move the window only with a decoded pose. A stalled decoder
                 // must not advance the arc or snap a suspended puppy to the floor.
                 if (isBeingTouched || settings.reducedMotion || frame.error != null) extraLiftPx = 0f
@@ -294,7 +306,12 @@ class PetView(context: Context) : View(context) {
                 "jump" -> "hop"
                 else -> intent
             }
-            brain.interact(command, source)?.let { if (rigPlayer?.request(it) == false) brain.requestRejected(it) }
+            brain.interact(command, source)?.let { id ->
+                val player = rigPlayer
+                val accepted = if (!settings.reducedMotion && source != PetBrain.InteractionSource.REMINDER &&
+                    !intent.startsWith("touch_")) player?.requestPerformance(id) else player?.request(id)
+                if (accepted == false) brain.requestRejected(id)
+            }
         } else behavior.react(when (intent) {
             "nuzzle", "body", "touch_body" -> "cuddle"; "touch_head" -> "pet"; "touch_tail" -> "happy"; else -> intent
         })
@@ -396,11 +413,14 @@ class PetView(context: Context) : View(context) {
                 val player = rigPlayer
                 val clip = player?.manifest?.clips?.get(frame.clipId)
                 val regions = player?.regions
+                val scene = player?.performance?.takeIf { pivotPose == null && it.action != null }
+                val sub = if (smoothDrawing && pivotPose == null) player?.progress ?: 0f else 0f
+                val phase = (scene?.index ?: 0) + sub
                 if (clip != null && regions != null && !settings.reducedMotion && coat.canAnimate(clip)) {
                     pointerGaze.position(dest.left, dest.top, side, clip.heading == ClipHeading.RIGHT,
                         project = coat.projectGaze(clip))
                     coat.pose(pointerGaze, regions, player.motion, clip, frame.frameIndex,
-                        if (smoothDrawing && pivotPose == null) player.progress else 0f, side)
+                        sub, side, scene?.action, phase)
                     drawnWithMesh = true
                 }
                 // The whole-dog reference's planted paws meet the floor at y=428.
@@ -431,6 +451,16 @@ class PetView(context: Context) : View(context) {
                         canvas.restore()
                     }
                 } else canvas.drawBitmap(pixels, source, dest, paint)
+                if (scene?.action == "play_ball") {
+                    val scale = side / 512f
+                    val lx = CatchMotion.lipX(scene.index)
+                    val ly = CatchMotion.lipY(scene.index)
+                    val x = if (drawnWithMesh) (pointerGaze.screenAt(lx, ly, 0) - dest.left) / scale else lx
+                    val y = if (drawnWithMesh) (pointerGaze.screenAt(lx, ly, 1) - dest.top) / scale else ly
+                    CatchMotion.sample(phase, x, y, elevation / scale)?.let {
+                        ball.draw(canvas, it, dest.left, dest.top, scale)
+                    }
+                }
             } else if (frame?.error != null) {
                 paint.alpha = 255; paint.color = Color.rgb(77, 85, 75)
                 paint.textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics)
@@ -629,49 +659,6 @@ class PetView(context: Context) : View(context) {
             else ((x - dest.left) / side) to ((y - dest.top) / side)
     }
 
-    internal fun hitsCoat(x: Float, y: Float): Boolean = partAt(x, y) != null
-
-    internal fun followProp(x: Float, y: Float) {
-        if (settings.reducedMotion || dest.isEmpty) return
-        val right = rigPlayer?.manifest?.clips?.get(drawnFrame?.clipId)?.heading == ClipHeading.RIGHT
-        pointerGaze.follow((x - dest.left) / dest.width() - if (right) .52f else 0f, (y - dest.top) / dest.height())
-        wakeForContact()
-    }
-
-    internal fun biteProp(ball: Boolean) {
-        if (settings.reducedMotion) return
-        coat.bite(SystemClock.uptimeMillis() / 1000.0, ball)
-        wakeForContact()
-    }
-
-    internal fun releaseProp() {
-        coat.stopBite()
-        pointerGaze.release()
-        wakeForContact()
-    }
-
-    /** Project the current lip anchor through the same mesh as the visible artwork. */
-    internal fun muzzle(out: PointF): Boolean {
-        val frame = drawnFrame ?: return false
-        val player = rigPlayer ?: return false
-        val clip = player.manifest?.clips?.get(frame.clipId) ?: return false
-        val head = player.regions?.bounds(clip.id, frame.frameIndex, PetPart.HEAD) ?: return false
-        if (dest.isEmpty || frame.bitmap == null) return false
-        val turning = clip.heading != clip.exitHeading
-        val right = (clip.heading == ClipHeading.RIGHT) xor (turning && frame.frameIndex * 2 > clip.frames.size)
-        val frontal = when (clip.id) {
-            "wave" -> frame.frameIndex in 22..43
-            "turn", "turn_to_left" -> frame.frameIndex in 20..36
-            else -> false
-        }
-        val across = if (frontal) .44f else .16f
-        val x = head.left + (head.right - head.left) * if (right) 1f - across else across
-        val y = head.top + (head.bottom - head.top) * .64f
-        if (drawnWithMesh) out.set(pointerGaze.screenAt(x, y, 0), pointerGaze.screenAt(x, y, 1))
-        else out.set(dest.left + dest.width() * x / 512f, dest.top + dest.height() * y / 512f)
-        return true
-    }
-
     private fun partAt(x: Float, y: Float): PetPart? {
         if (!hasRigAssets) return PetPart.BODY
         val frame = drawnFrame ?: return null
@@ -711,6 +698,10 @@ class PetView(context: Context) : View(context) {
             put("actualFrameChanges", if (hasRigAssets) actualFrameChanges else org.json.JSONObject.NULL)
             put("clipId", rigFrame?.clipId ?: org.json.JSONObject.NULL)
             put("lastTouchPart", lastTouchPart?.name ?: org.json.JSONObject.NULL)
+            val performance = rigPlayer?.performance
+            put("performance", performance?.action ?: org.json.JSONObject.NULL)
+            put("performanceFrame", performance?.index ?: -1)
+            put("ballCaught", performance?.action == "play_ball" && performance.index in CatchMotion.CONTACT until CatchMotion.RELEASE)
             put("pawResponses", coat.pawResponses)
             put("lastPawX", coat.lastPawX.toDouble())
             put("touchDownCount", downCount)

@@ -50,9 +50,9 @@ internal fun GestureSettingsDialog(onDismiss: () -> Unit) {
                         }
                         Text("按住小狗或贴边的脑袋", style = MaterialTheme.typography.titleMedium)
                         Text(if (prefs.locked) "已锁定位置，请先在「外观与位置」中解锁。"
-                            else "按住 0.2 秒后拖动。移到边缘后向外推住 0.3 秒，就能贴边。",
+                            else "按住 0.2 秒后拖动。移到边缘后向外轻推，就能贴边。",
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-                        Text("原地按住 0.5 秒，出现麦克风后说话，松手发送。双击打开菜单，可关闭 10 秒自动贴边。",
+                        Text("原地按住 1 秒，出现麦克风后说话，松手发送。双击打开菜单，可关闭 10 秒自动贴边。",
                             style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                     }
                     SoftCard(Modifier.fillMaxWidth()) {

@@ -19,6 +19,8 @@ import com.cutedog.app.chat.ChatRepository
 import com.cutedog.app.data.ReminderRepository
 import com.cutedog.app.life.DateBook
 import com.cutedog.app.life.ItemStore
+import com.cutedog.app.life.TripStore
+import com.cutedog.app.life.TripStop
 import com.cutedog.app.life.VoiceReview
 import com.cutedog.app.life.parseVoiceAction
 import com.cutedog.app.reminder.ReminderScheduler
@@ -71,7 +73,7 @@ class ProductFlowsTest {
     @Test fun threeTabsExposeTheirRealScreensAndSevenHomeTools() {
         compose.onNodeWithTag("nav_0").performClick()
         compose.onNodeWithTag("home_screen").assertIsDisplayed()
-        compose.onNodeWithTag("nav_3").assertDoesNotExist()
+        compose.onNodeWithTag("nav_3").assertIsDisplayed()
         compose.onNodeWithText("一日一暖").assertDoesNotExist()
         compose.onNodeWithTag("daily_favorite").assertDoesNotExist()
         compose.onNodeWithTag("home_focus").assertExists()
@@ -80,16 +82,21 @@ class ProductFlowsTest {
                 compose.onAllNodesWithText("照顾好自己", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNodeWithText("日常").assertDoesNotExist()
-        for (section in LifeSection.entries) {
-            compose.onNodeWithTag("life_" + section.key).assertIsDisplayed()
+        for (section in LifeSection.entries.filterNot { it == LifeSection.TRIP }) {
+            compose.onNodeWithTag("life_" + section.key).performScrollTo().assertIsDisplayed()
             compose.onNodeWithTag("hint_" + section.key, useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("quick_" + section.key).performScrollTo().assertIsDisplayed()
         }
+        compose.onNodeWithTag("life_trip").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("page_trip").assertIsDisplayed()
+        compose.onNodeWithTag("nav_0").performClick()
         compose.onNodeWithTag("life_memo").performClick()
         compose.onNodeWithTag("reminders_screen").assertIsDisplayed()
-        compose.onNodeWithTag("nav_1").performClick()
-        compose.onNodeWithTag("chat_input").assertIsDisplayed()
         compose.onNodeWithTag("nav_2").performClick()
+        compose.onNodeWithTag("chat_input").assertIsDisplayed()
+        compose.onNodeWithTag("nav_3").performClick()
         compose.onNodeWithTag("pet_settings_screen").assertIsDisplayed()
+        compose.onNodeWithTag("pet_microphone").assertIsDisplayed()
         compose.onNodeWithTag("pet_regions").assertDoesNotExist()
         compose.onNodeWithTag("settings_look").performScrollTo().performClick()
         compose.onNodeWithTag("pet_regions").performScrollTo().assertIsDisplayed()
@@ -127,6 +134,72 @@ class ProductFlowsTest {
             store.discardDraft(draft)
             store.discardCamera(id)
             store.delete(id)
+        }
+    }
+
+    @Test fun homeExpandsOnlyTheNearestTripAndTravelHasItsOwnTab() {
+        val store = TripStore.get(context)
+        assumeTrue("Use an empty travel library", store.plans().isEmpty())
+        val day = java.time.LocalDate.now().plusDays(1)
+        val nearer = "厦门之行"
+        val later = "西双版纳之行"
+        compose.onNodeWithTag("nav_3").performClick()
+        try {
+            store.save(TripStop(trip = later, date = day.plusDays(15), place = "野象谷"))
+            val id = store.save(TripStop(trip = nearer, date = day, place = "厦门园林植物园",
+                start = java.time.LocalTime.of(9, 0), end = java.time.LocalTime.of(11, 30),
+                transport = "地铁 1 号线", subplaces = listOf("雨林世界", "多肉植物区")))
+            compose.onNodeWithTag("nav_0").performClick()
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("home_trip").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("trip_details").assertDoesNotExist()
+            compose.onNodeWithTag("home_trip").performScrollTo().performClick()
+            compose.onNodeWithTag("trip_details").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("雨林世界 → 多肉植物区").assertIsDisplayed()
+            compose.onNodeWithText("野象谷").assertDoesNotExist()
+            compose.onNodeWithText("09:00").assertExists()
+            compose.onNodeWithText("11:30").assertExists()
+            compose.onNodeWithTag("home_trip").performScrollTo().performClick()
+            compose.onNodeWithTag("trip_details").assertDoesNotExist()
+            compose.onNodeWithTag("life_trip").performClick()
+            compose.onNodeWithTag("page_trip").assertIsDisplayed()
+            compose.waitUntil(8_000) { compose.onAllNodesWithTag("trip_stop_$id").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("trip_stop_$id").performScrollTo().assertIsDisplayed()
+        } finally {
+            store.deleteTrip(nearer)
+            store.deleteTrip(later)
+        }
+    }
+
+    @Test fun shortcutsOpenOnHomeAndMealDrawIsSavedOnlyOnce() {
+        val choices = context.getSharedPreferences("daily_choices", 0)
+        val dates = DateBook(context)
+        val store = ItemStore.get(context)
+        assumeTrue("Use an empty daily library", dates.cycles.isEmpty() && dates.marks.isEmpty() &&
+            choices.all.isEmpty() && store.list().isEmpty())
+        fun launch(key: String) {
+            compose.onNodeWithTag("quick_$key").performScrollTo().performClick()
+            compose.onNodeWithTag("home_screen").assertExists()
+            compose.onNodeWithTag("page_$key").assertDoesNotExist()
+        }
+        try {
+            for (key in listOf("memo", "cycle", "anniversary", "items", "checklist")) {
+                launch(key)
+                compose.waitUntil(8_000) { compose.onAllNodesWithText("取消").fetchSemanticsNodes().isNotEmpty() }
+                cancelReview()
+            }
+            assertTrue(dates.cycles.isEmpty() && dates.marks.isEmpty() && store.list().isEmpty())
+            assertFalse(choices.contains("bags"))
+            launch("food")
+            compose.waitUntil(5_000) { choices.contains("menus") }
+            val before = requireNotNull(choices.getString("menus", null))
+            val menu = com.cutedog.app.life.ChoiceBook.decode(before)
+            val pick = requireNotNull(menu.current).draws.single()
+            compose.onNodeWithText("今天吃$pick！", substring = true).assertIsDisplayed()
+            compose.onNodeWithText("知道啦").performClick()
+            compose.onNodeWithTag("home_screen").assertIsDisplayed()
+            assertEquals(before, choices.getString("menus", null))
+        } finally {
+            choices.edit().remove("menus").apply()
         }
     }
 
@@ -224,7 +297,7 @@ class ProductFlowsTest {
         try {
             repeat(22) { i -> ids += repo.add(if (i % 2 == 0) "user" else "assistant", fixture("聊天记录 $i")).id }
             repeat(2) {
-                compose.onNodeWithTag("nav_1").performClick()
+                compose.onNodeWithTag("nav_2").performClick()
                 compose.waitUntil(5000) { compose.onAllNodesWithTag("chat_message_${ids.last()}").fetchSemanticsNodes().isNotEmpty() }
                 compose.onNodeWithTag("chat_message_${ids.last()}").assertIsDisplayed()
                 compose.onNodeWithTag("chat_message_${ids.first()}").assertDoesNotExist()
@@ -431,7 +504,7 @@ class ProductFlowsTest {
     }
 
     @Test fun createReadEditAndDeleteExplicitMemory() {
-        compose.onNodeWithTag("nav_1").performClick()
+        compose.onNodeWithTag("nav_2").performClick()
         compose.onNodeWithTag("chat_memories").performClick()
         compose.onNodeWithTag("memory_input").performTextInput(fixture("我正在学习日语"))
         compose.onNodeWithTag("memory_save").performClick()
@@ -467,10 +540,10 @@ class ProductFlowsTest {
             compose.onNodeWithTag("reminder_title").performTextInput(fixture("大字与横屏可编辑"))
             compose.onNodeWithTag("reminder_save").assertIsDisplayed().performClick()
             compose.waitUntil(5000) { reminders().any { it.title == fixture("大字与横屏可编辑") } }
-            compose.onNodeWithTag("nav_2").performClick()
+            compose.onNodeWithTag("nav_3").performClick()
             compose.onNodeWithTag("settings_feedback").performScrollTo().performClick()
             compose.onNodeWithTag("pet_gestures").performScrollTo().assertIsDisplayed()
-            compose.onNodeWithTag("nav_1").performClick()
+            compose.onNodeWithTag("nav_2").performClick()
             compose.onNodeWithTag("chat_memories").performClick()
             compose.onNodeWithTag("memory_list").performScrollToNode(hasTestTag("memory_input"))
             compose.onNodeWithTag("memory_input").assertIsDisplayed().performTextInput(fixture("大字横屏记忆"))

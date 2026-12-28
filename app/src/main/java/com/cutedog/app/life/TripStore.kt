@@ -14,13 +14,14 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.database.sqlite.transaction
 import java.io.ByteArrayOutputStream
+import org.json.JSONArray
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.UUID
 
 /** App-private, separate from chat and the reminder export. Call only from IO. */
 internal class TripStore private constructor(private val app: Context) :
-    SQLiteOpenHelper(app, "trips.db", null, 1) {
+    SQLiteOpenHelper(app, "trips.db", null, 2) {
 
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
@@ -40,22 +41,67 @@ internal class TripStore private constructor(private val app: Context) :
             token TEXT NOT NULL REFERENCES photo(token) ON DELETE CASCADE, part INTEGER NOT NULL,
             width INTEGER NOT NULL, height INTEGER NOT NULL, pixels BLOB NOT NULL,
             PRIMARY KEY(token,part))""")
+        createPlans(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createPlans(db)
+    }
+
+    private fun createPlans(db: SQLiteDatabase) {
+        db.execSQL("""CREATE TABLE plan(name TEXT PRIMARY KEY NOT NULL,
+            first_day INTEGER NOT NULL, last_day INTEGER NOT NULL CHECK(last_day >= first_day))""")
+        db.execSQL("ALTER TABLE stop ADD COLUMN kind TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE stop ADD COLUMN places TEXT NOT NULL DEFAULT '[]'")
+        db.execSQL("CREATE INDEX trip_days ON stop(trip,day)")
+        db.execSQL("INSERT INTO plan SELECT trip,MIN(day),MAX(day) FROM stop GROUP BY trip")
+    }
+
+    fun plans(): List<TripPlan> = readableDatabase.rawQuery(
+        "SELECT name,first_day,last_day FROM plan ORDER BY first_day DESC,name", null
+    ).use { c ->
+        buildList {
+            while (c.moveToNext()) add(TripPlan(c.getString(0), LocalDate.ofEpochDay(c.getLong(1)),
+                LocalDate.ofEpochDay(c.getLong(2))))
+        }
+    }
+
+    /** Plans are independent of stops, so an empty or partially filled trip survives reopening. */
+    fun savePlan(previous: String?, plan: TripPlan) {
+        val name = plan.name.trim()
+        val first = plan.start.toEpochDay()
+        val last = plan.end.toEpochDay()
+        val fields = ContentValues().apply {
+            put("name", name); put("first_day", first); put("last_day", last)
+        }
+        writableDatabase.transaction {
+            if (previous == null) insertOrThrow("plan", null, fields)
+            else {
+                // Never orphan existing stops when reducing the range.
+                rawQuery("SELECT 1 FROM stop WHERE trip=? AND (day<? OR day>?) LIMIT 1",
+                    arrayOf(previous, first.toString(), last.toString())).use { require(!it.moveToFirst()) }
+                check(update("plan", fields, "name=?", arrayOf(previous)) == 1)
+                if (name != previous) update("stop", ContentValues().apply { put("trip", name) },
+                    "trip=?", arrayOf(previous))
+            }
+        }
+    }
 
     fun list(): List<TripStop> {
         // Never load image bytes when switching days or answering a voice question.
         return readableDatabase.rawQuery("""SELECT s.id,s.trip,s.day,s.place,s.start_min,
-            s.end_min,s.transport,s.notes,p.token FROM stop s LEFT JOIN photo p ON p.stop_id=s.id
+            s.end_min,s.transport,s.notes,p.token,s.kind,s.places FROM stop s LEFT JOIN photo p ON p.stop_id=s.id
             ORDER BY s.day,s.start_min IS NULL,s.start_min,s.id,p.position""", null).use { c ->
             val rows = mutableListOf<TripStop>()
             fun clock(index: Int) = if (c.isNull(index)) null else LocalTime.ofSecondOfDay(c.getLong(index) * 60)
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 if (rows.lastOrNull()?.id != id) {
+                    val sub = JSONArray(c.getString(10))
+                    val category = TripKind.entries.find { it.name == c.getString(9) } ?: TripKind.suggest(c.getString(3))
                     rows.add(TripStop(id, c.getString(1), LocalDate.ofEpochDay(c.getLong(2)), c.getString(3),
-                        clock(4), clock(5), c.getString(6), c.getString(7)))
+                        clock(4), clock(5), c.getString(6), c.getString(7), category = category,
+                        subplaces = List(sub.length()) { sub.getString(it) }))
                 }
                 if (!c.isNull(8)) rows[rows.lastIndex] = rows.last().copy(photos = rows.last().photos + c.getString(8))
             }
@@ -73,8 +119,14 @@ internal class TripStore private constructor(private val app: Context) :
             put("end_min", row.end?.toSecondOfDay()?.div(60))
             put("transport", row.transport)
             put("notes", row.notes)
+            put("kind", row.category.name)
+            put("places", JSONArray(row.subplaces).toString())
         }
         return writableDatabase.transaction {
+            val day = row.date.toEpochDay()
+            execSQL("INSERT OR IGNORE INTO plan(name,first_day,last_day) VALUES(?,?,?)", arrayOf<Any>(row.trip, day, day))
+            execSQL("UPDATE plan SET first_day=MIN(first_day,?),last_day=MAX(last_day,?) WHERE name=?",
+                arrayOf<Any>(day, day, row.trip))
             val id = if (row.id == 0L) insertOrThrow("stop", null, values) else {
                 check(update("stop", values, "id=?", arrayOf(row.id.toString())) == 1)
                 row.id
@@ -98,18 +150,11 @@ internal class TripStore private constructor(private val app: Context) :
         }
     }
 
-    fun renameTrip(from: String, to: String) {
-        val name = to.trim()
-        require(name.length in 1..40)
-        if (from == name) return
-        writableDatabase.transaction {
-            rawQuery("SELECT 1 FROM stop WHERE trip=? LIMIT 1", arrayOf(name)).use { check(!it.moveToFirst()) }
-            check(update("stop", ContentValues().apply { put("trip", name) }, "trip=?", arrayOf(from)) > 0)
-        }
-    }
-
     fun deleteTrip(name: String) {
-        writableDatabase.delete("stop", "trip=?", arrayOf(name))
+        writableDatabase.transaction {
+            delete("stop", "trip=?", arrayOf(name))
+            delete("plan", "name=?", arrayOf(name))
+        }
     }
 
     fun discardDrafts(tokens: List<String>) {

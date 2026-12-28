@@ -46,6 +46,6 @@ internal class PetPress(
 
     companion object {
         const val DRAG_MS = 200
-        const val VOICE_MS = 500L
+        const val VOICE_MS = 1_000L
     }
 }

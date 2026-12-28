@@ -238,7 +238,7 @@ private fun CalendarGrid(today: LocalDate, month: YearMonth, records: List<Cycle
 }
 
 @Composable
-private fun CycleEditor(
+internal fun CycleEditor(
     today: LocalDate, original: CycleRecord?, selected: LocalDate, records: List<CycleRecord>,
     review: CycleVoice?,
     close: () -> Unit, save: (CycleRecord) -> Unit, delete: (CycleRecord) -> Unit

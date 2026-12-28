@@ -34,11 +34,7 @@ internal class CoatRig {
         private set
     private var held = false
     private var clock = 0.0
-    private var biteStart = Double.NEGATIVE_INFINITY
-    private var holdingBall = false
-    val responding get() = contact != null || clock - biteStart < .59
-    fun bite(now: Double, ball: Boolean) { biteStart = now; holdingBall = ball }
-    fun stopBite() { biteStart = Double.NEGATIVE_INFINITY }
+    val responding get() = contact != null
     var shadowLift = 0f
         private set
 
@@ -77,7 +73,8 @@ internal class CoatRig {
 
     /** Applies the rig once after projecting any live pointer gaze into the same mesh. */
     fun pose(gaze: PointerGaze, regions: PetTouchRegions, motion: CoatMotion?, clip: FrameClip,
-             frame: Int, fraction: Float, side: Float) {
+             frame: Int, fraction: Float, side: Float,
+             performance: String? = null, phase: Float = 0f) {
         val entry = clip.phaseEntry
         val name = entry?.sourceClip?.removeSuffix("_right") ?: clip.variantOf ?: clip.id
         val count = clip.frames.size
@@ -113,17 +110,16 @@ internal class CoatRig {
         val headX = care?.pivotX ?: 171f
         val headY = care?.pivotY ?: (218f - paintedHeight)
         val headTop = care?.earTop ?: (78f - paintedHeight)
-        val mouthAge = (clock - biteStart).toFloat()
-        val lips = if (mouthAge in 0f.. .59f && !protectedProp && (care == null || name == "sit_idle" || name == "lie_idle"))
-            regions.bounds(clip.id, frame, PetPart.HEAD) else null
-        val jaw = when {
-            lips == null -> 0f
-            holdingBall -> 8f * smooth(mouthAge / .071f) * smooth((.59f - mouthAge) / .138f)
-            else -> 6.1f * sin(11.3f * mouthAge).pow(2) * smooth((.59f - mouthAge) / .11f)
+        // The catch follows decoded poses, even if loading stalls halfway
+        // through the bite. The muzzle yaw and the ball use one projection.
+        val jaw = if (performance == "play_ball") CatchMotion.openJaw(phase) else 0f
+        val jawX = if (jaw > 0f) CatchMotion.lipX(phase.toInt()) else 0f
+        val jawY = if (jaw > 0f) CatchMotion.lipY(phase.toInt()) - 6f else 0f
+        val responsePose = when (performance) {
+            "cuddle" -> if (name == "wave") ResponsePose.hug(phase) else null
+            "call" -> if (name == "turn") ResponsePose.listen(phase) else null
+            else -> null
         }
-        val jawX = if (lips == null) 0f else (if (mirrored) 512f - lips.right else lips.left) +
-            (lips.right - lips.left) * .16f
-        val jawY = if (lips == null) 0f else lips.top + (lips.bottom - lips.top) * .64f
         val tailX = care?.tailX ?: 357f
         val tailY = care?.tailY ?: (225f - paintedHeight)
         val age = max(.0, clock - pressedAt).toFloat()
@@ -278,6 +274,11 @@ internal class CoatRig {
             val by = py + oy - 240f + paintedHeight
             ox += support * (bodyX + brx * bx - bry * by)
             oy += support * (bodyY + bry * bx + brx * by) - airborne - betweenFrames
+            if (responsePose != null) {
+                responsePose.evaluate(x, y)
+                ox += responsePose.dx
+                oy += responsePose.dy
+            }
             ox *= sign
             vertices[i] += ox * scale
             vertices[i+1] += oy * scale

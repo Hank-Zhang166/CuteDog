@@ -29,31 +29,34 @@ class EdgeRestTest {
         assertEquals(10_000L, EdgePush.IDLE_MS)
     }
 
-    @Test fun pushingRequires300msOnTheSameSideIncludingAtTheScreenLimit() {
+    @Test fun outwardComponentDocksImmediatelyWithoutADeadline() {
         for (edge in Rim.entries) {
             val at = edge.anchor(Point(200f, 300f), area)
-            val beyond = Point(at.x + 14 * edge.x, at.y + 14 * edge.y)
-            val hold = EdgePush()
-            hold.sample(at, at, area, 5f, 40)
-            assertNull(hold.ready(800))
-            hold.sample(at, beyond, area, 5f, 900)
-            hold.sample(at, beyond, area, 5f, 1150)
-            assertNull(hold.ready(1199))
-            assertEquals(edge, hold.ready(1200))
-            hold.reset()
-            assertNull(hold.ready(5000))
+            val push = EdgePush()
+            push.start(at)
+            assertNull(push.sample(at, at, area))
+            val beyond = Point(at.x + .5f * edge.x, at.y + .5f * edge.y)
+            assertEquals(edge, push.sample(at, beyond, area))
+            assertNull(push.sample(at, beyond, area))
+            assertNull(push.sample(at, at, area))
         }
     }
 
-    @Test fun inwardMotionAndChangingEdgesCancelTheOriginalTimer() {
-        val hold = EdgePush()
-        val p = Point(50f,70f)
-        hold.sample(p, Point(15f,70f), area, 4f, 0)
-        hold.sample(p, Point(30f,70f), area, 4f, 250)
-        assertNull(hold.ready(300))
-        hold.sample(p, Point(10f,70f), area, 4f, 400)
-        hold.sample(p, Point(50f,30f), area, 4f, 680)
-        assertNull(hold.ready(700))
-        assertEquals(Rim.TOP, hold.ready(980))
+    @Test fun diagonalOutwardIsEnoughButTangentialOrInwardMotionIsNot() {
+        val push = EdgePush()
+        val p = Point(area.right, 180f)
+        push.start(p)
+        assertEquals(Rim.RIGHT, push.sample(p, Point(p.x + 4, 182f), area))
+        assertNull(push.sample(p, Point(p.x + 4, 189f), area))
+        assertNull(push.sample(p, Point(p.x + 2, 194f), area))
+        assertNull(push.sample(Point(p.x - 40, 200f), Point(p.x + 8, 200f), area))
+    }
+
+    @Test fun allPosesShareABoundedJumpWithoutTurnOrDecoderWait() {
+        assertEquals(0f, EdgeLeap.flight(EdgeLeap.LOAD_MS), .001f)
+        assertEquals(1f, EdgeLeap.flight(EdgeLeap.VANISH_MS), .001f)
+        assertEquals(0f, EdgeLeap.reveal(EdgeLeap.VANISH_MS), .001f)
+        assertEquals(1f, EdgeLeap.reveal(EdgeLeap.DOCK_MS), .001f)
+        assertTrue(EdgeLeap.DOCK_MS <= 450L)
     }
 }

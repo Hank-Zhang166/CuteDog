@@ -126,7 +126,7 @@ internal fun TripExportDialog(store: TripStore, route: List<TripStop>, day: Loca
         val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS", Locale.ROOT))
         val name = "CuteDog_$stamp.png"
         val write: suspend (OutputStream) -> Unit = { stream ->
-            renderTripPng(store, chosen, attach, stream) {
+            renderTripPng(store, chosen, attach, stream, singleDay = oneDay) {
                 withContext(Dispatchers.Main.immediate) { fraction = it.coerceIn(0f, 1f) }
             }
         }

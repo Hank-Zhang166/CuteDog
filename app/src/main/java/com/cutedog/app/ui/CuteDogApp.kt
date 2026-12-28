@@ -54,9 +54,9 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
     var section by rememberSaveable { mutableStateOf(if (initialReminderId > 0) LifeSection.MEMO else null) }
     fun navigate(index: Int, target: LifeSection? = null) {
         currentReview = null
-        section = target
+        section = target?.takeUnless { it == LifeSection.TRIP }
         openGreeting = false
-        tab = index
+        tab = if (target == LifeSection.TRIP) 1 else index
     }
     var revision by remember { mutableIntStateOf(0) }
     var restoreRevision by remember { mutableIntStateOf(0) }
@@ -129,8 +129,8 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
         loading = false
     }
     LaunchedEffect(initialReminderId, openDaily, launchSequence, openChat, showMissed, lifePage) {
-        if (openDaily) { navigate(2); openGreeting = true; editorVisible = false }
-        if (openChat) { navigate(1); editorVisible = false }
+        if (openDaily) { navigate(3); openGreeting = true; editorVisible = false }
+        if (openChat) { navigate(2); editorVisible = false }
         LifeSection.entries.firstOrNull { it.key == lifePage }?.let {
             navigate(0, it)
             editorVisible = false
@@ -203,7 +203,7 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
         if (!item.completed && item.repeat != "none") occurrenceId = item.id else completeGroup(item)
     }
     val keyboardOpen = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-    val labels = listOf("首页", "陪伴", "小狗")
+    val labels = listOf("首页", "旅行计划", "陪伴", "小狗")
     val visibleItems = if (changing.isEmpty()) items else items.map { old ->
         changing[old.id]?.let { old.copy(completed = it) } ?: old
     }
@@ -220,13 +220,13 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
             if (wide) NavigationRail(containerColor = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxHeight()) {
                 Spacer(Modifier.height(26.dp))
                 labels.forEachIndexed { index, label ->
-                    NavigationRailItem(selected = tab == index, onClick = { navigate(index) }, icon = { NavGlyph(index, tab == index) }, label = { Text(label) }, modifier = Modifier.testTag("nav_$index"))
+                    NavigationRailItem(selected = tab == index, onClick = { navigate(index) }, icon = { NavGlyph(index, tab == index) }, label = { Text(label) }, modifier = Modifier.testTag(navTag(index)))
                     Spacer(Modifier.height(16.dp))
                 }
             }
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.widthIn(max = 1000.dp).fillMaxSize()
-                .then(if (tab == 1) Modifier else Modifier.arrive(section ?: tab))) {
+                .then(if (tab == 2) Modifier else Modifier.arrive(section ?: tab))) {
             if (loadError != null) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -251,9 +251,13 @@ internal fun CuteDogApp(initialReminderId: Long = 0L, openDaily: Boolean = false
                     }
                 }
                 tab == 0 -> HomeScreen(visibleItems, revision, onAdd = { edit(null) },
-                    onTool = { navigate(0, it) }, onPetSettings = { navigate(2) },
+                    onTool = { navigate(0, it) }, onPetSettings = { navigate(3) },
                     onEdit = { edit(it) }, onComplete = { complete(it) })
-                tab == 1 -> ChatScreen()
+                tab == 1 -> key(currentReview?.id) {
+                    androidx.activity.compose.BackHandler { navigate(0) }
+                    Box(Modifier.fillMaxSize().testTag("page_trip")) { TripPage(currentReview?.action) }
+                }
+                tab == 2 -> ChatScreen()
                 else -> SettingsScreen(onNotificationPermission = { requestNotifications() },
                     openGreeting = openGreeting, greetingOpened = { openGreeting = false })
             }

@@ -28,7 +28,7 @@ class DailyUiFlowTest {
         compose.onNodeWithTag("nav_0").performClick()
         compose.onNodeWithTag("daily_favorite").assertDoesNotExist()
         compose.onNodeWithText(today.text).assertDoesNotExist()
-        compose.onNodeWithTag("nav_2").performClick()
+        compose.onNodeWithTag("nav_3").performClick()
         compose.onNodeWithTag("settings_daily").performScrollTo().performClick()
         compose.onNodeWithTag("daily_history").performScrollTo().performClick()
         val tag = "favorite_${today.date}"
@@ -60,7 +60,7 @@ class DailyUiFlowTest {
 
     @Test fun dailySettingsControlsPersistEnabledHourAndQuietHoursAfterRecreation() = captureFailure("dailySettings") {
         fixture.requireGrantedNotifications()
-        compose.onNodeWithTag("nav_2").performClick()
+        compose.onNodeWithTag("nav_3").performClick()
         compose.onNodeWithTag("daily_enabled").assertDoesNotExist()
         compose.onNodeWithTag("settings_daily").performScrollTo().performClick()
         compose.onNodeWithTag("daily_enabled").performScrollTo().assertIsOff().performClick()

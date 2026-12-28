@@ -7,17 +7,16 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.cutedog.app.ui.*
 import kotlinx.coroutines.CancellationException
@@ -37,9 +36,11 @@ private enum class Pick { DAY, START, END }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun TripEditor(
-    store: TripStore, original: TripStop, names: List<String>, review: Boolean,
+    store: TripStore, original: TripStop, plans: List<TripPlan>, review: Boolean,
     close: (changed: Boolean, saved: TripStop?) -> Unit
 ) {
+    val names = remember(plans) { plans.map { it.name } }
+    var moving by rememberSaveable { mutableStateOf<TripKind?>(null) }
     var row by rememberSaveable { mutableStateOf(original) }
     var picking by rememberSaveable { mutableStateOf<Pick?>(null) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
@@ -116,7 +117,7 @@ internal fun TripEditor(
         val focus = LocalFocusManager.current
         Column(Modifier.fillMaxWidth().background(colors.surface).imePadding()) {
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                .background(Brush.verticalGradient(listOf(lerp(colors.surface, colors.primaryContainer, .55f), colors.surface)))
+                .background(colors.surface)
                 .padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(11.dp)) {
                 Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 11.dp).size(36.dp, 4.dp)
                     .background(colors.secondary.copy(alpha = .30f), RoundedCornerShape(4.dp)))
@@ -129,20 +130,65 @@ internal fun TripEditor(
                     }, modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                     TextButton(onClick = { finish() }, enabled = !busy) { Text("取消") }
                 }
-                CreamField(row.place, { update(row.copy(place = it.take(120))) },
-                    Modifier.fillMaxWidth().testTag("trip_place"), enabled = !busy, singleLine = true,
-                    leadingIcon = { SpotGlyph(SpotArt.PIN, 31.dp) }, label = { Text("地点或店名") },
-                    placeholder = { Text("比如，沙坡尾的一家咖啡店") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
+                Row(Modifier.fillMaxWidth().background(colors.surfaceVariant.copy(alpha = .58f),
+                    RoundedCornerShape(15.dp)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    TripKind.entries.forEach { kind ->
+                        val selected = row.category == kind
+                        Box(Modifier.weight(if (kind == TripKind.FOOD) 1.45f else 1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .then(if (selected) Modifier.background(colors.primary) else Modifier)
+                            .testTag("trip_kind_${kind.name}")
+                            .selectable(selected = selected, enabled = !busy, role = Role.RadioButton) {
+                                focus.clearFocus()
+                                if (!selected) {
+                                    if (row.subplaces.any { it.isNotBlank() }) moving = kind
+                                    else update(row.copy(category = kind, subplaces = emptyList()))
+                                }
+                            }.heightIn(min = 44.dp), contentAlignment = Alignment.Center) {
+                            Text(kind.label, style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) colors.onPrimary else colors.onSurfaceVariant)
+                        }
+                    }
+                }
+                val (label, example) = when (row.category) {
+                    TripKind.VISIT -> "游玩地点" to "例如，厦门园林植物园"
+                    TripKind.FOOD -> "店名或餐食" to "例如，沙坡尾的沙茶面"
+                    TripKind.TRANSIT -> "出发地与目的地" to "例如，厦门站 → 中山路"
+                    TripKind.STAY -> "酒店或民宿" to "例如，环岛路海景民宿"
+                }
+                TripTextField(label, example, row.place, "trip_place", !busy) {
+                    update(row.copy(place = it.take(120)))
+                }
+                if (row.category == TripKind.VISIT) {
+                    row.subplaces.forEachIndexed { index, sub ->
+                        TripTextField("子地点 ${index + 1}", "例如，雨林世界", sub, "trip_sub_$index", !busy,
+                            trailing = {
+                                IconButton(onClick = {
+                                    update(row.copy(subplaces = row.subplaces.toMutableList().apply { removeAt(index) }))
+                                }, modifier = Modifier.semantics { contentDescription = "移除子地点 ${index + 1}" },
+                                    enabled = !busy) { MemoGlyph(MemoIcon.CLOSE, 18.dp) }
+                            }) { value ->
+                            update(row.copy(subplaces = row.subplaces.toMutableList().apply { set(index, value.take(120)) }))
+                        }
+                    }
+                    TextButton(onClick = {
+                        focus.clearFocus()
+                        update(row.copy(subplaces = row.subplaces + ""))
+                    }, enabled = !busy && row.subplaces.size < TripStop.MAX_SUBPLACES,
+                        modifier = Modifier.testTag("trip_add_subplace"),
+                        contentPadding = PaddingValues(horizontal = 5.dp)) {
+                        MemoGlyph(MemoIcon.ADD, 17.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (row.subplaces.isEmpty()) "添加子地点（选填）" else "再加一个子地点")
+                    }
+                }
                 Box {
-                    CreamField(row.trip, { update(row.copy(trip = it.take(40))) },
-                        Modifier.fillMaxWidth().testTag("trip_name"), enabled = !busy, singleLine = true,
-                        label = { Text("旅行名称") }, placeholder = { Text("比如，厦门三日游") },
-                        trailingIcon = if (names.isEmpty()) null else {
+                    TripTextField("所属旅行", "例如，厦门之行", row.trip, "trip_name", !busy,
+                        trailing = if (names.isEmpty()) null else {
                             { TextButton(enabled = !busy, onClick = { focus.clearFocus(); nameMenu = true }) {
                                 Text("选择旅行")
                             } }
-                        })
+                        }) { update(row.copy(trip = it.take(40))) }
                     DropdownMenu(expanded = nameMenu, onDismissRequest = { nameMenu = false }) {
                         names.forEach { trip ->
                             DropdownMenuItem(text = { Text(trip) }, onClick = {
@@ -165,6 +211,9 @@ internal fun TripEditor(
                     Spacer(Modifier.width(8.dp))
                     Text(row.date.format(tripDateLabel))
                 }
+                val plan = plans.firstOrNull { it.name == row.trip.trim() }
+                if (plan != null && row.date !in plan.start..plan.end) Text("保存后会扩展这趟旅行的起止日期。",
+                    style = MaterialTheme.typography.bodySmall, color = colors.secondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     ClockField("开始", row.start, Modifier.weight(1f).testTag("trip_start"), !busy) {
                         focus.clearFocus(); picking = Pick.START
@@ -186,9 +235,9 @@ internal fun TripEditor(
                         Text("时间待定")
                     }
                 }
-                CreamField(row.transport, { update(row.copy(transport = it.take(100))) },
-                    Modifier.fillMaxWidth().testTag("trip_transport"), enabled = !busy, singleLine = true,
-                    label = { Text("怎么去 · 选填") }, placeholder = { Text("地铁 1 号线，出站步行 10 分钟") })
+                TripTextField("交通方式 · 选填", "地铁 1 号线，出站步行 10 分钟", row.transport, "trip_transport", !busy) {
+                    update(row.copy(transport = it.take(100)))
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     modes.forEach { mode ->
                         CreamChip(selected = row.transport == mode, onClick = {
@@ -197,9 +246,9 @@ internal fun TripEditor(
                         }, label = { Text(mode) }, enabled = !busy)
                     }
                 }
-                CreamField(row.notes, { update(row.copy(notes = it.take(2000))) },
-                    Modifier.fillMaxWidth().testTag("trip_notes"), enabled = !busy, minLines = 2, maxLines = 6,
-                    label = { Text("备注 · 选填") }, placeholder = { Text("预约时间、入口、必点菜品…") })
+                TripTextField("备注 · 选填", "预约时间、入口、必点菜品…", row.notes, "trip_notes", !busy, lines = 6) {
+                    update(row.copy(notes = it.take(2000)))
+                }
                 if (row.photos.isNotEmpty()) TripPhotos(store, row.photos, busy) { token ->
                     update(row.copy(photos = row.photos - token))
                     if (token !in original.photos) scope.launch(Dispatchers.IO) {
@@ -232,6 +281,15 @@ internal fun TripEditor(
                 }
             }
         }
+    }
+    moving?.let { category ->
+        AlertDialog(onDismissRequest = { moving = null }, title = { Text("切换为${category.label}？") },
+            text = { Text("子地点只用于游玩。切换分类会移除这里的子地点，其他内容保留。") },
+            dismissButton = { TextButton(onClick = { moving = null }) { Text("取消") } },
+            confirmButton = { TextButton(onClick = {
+                update(row.copy(category = category, subplaces = emptyList()))
+                moving = null
+            }) { Text("切换分类") } })
     }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false },
         title = { Text("删除这一站？") },

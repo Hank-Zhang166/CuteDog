@@ -54,19 +54,16 @@ class PawMotionTest {
 
     @Test fun jawLeavesTheNoseAndEyesInPlaceAndReleasesAtTheEndOfTheBite() {
         val rig = CoatRig()
-        fun y(x: Float, y: Float, time: Double): Float {
-            rig.update(time)
+        fun y(x: Float, y: Float, phase: Float): Float {
+            rig.update(.0)
             mesh.position(0f, 0f, 512f)
-            rig.pose(mesh, regions, null, clips.getValue("stand"), 0, 0f, 512f)
+            rig.pose(mesh, regions, null, clips.getValue("stand"), 0, 0f, 512f, "play_ball", phase)
             return mesh.screenAt(x, y, 1)
         }
-        for (ball in listOf(false, true)) {
-            rig.bite(.0, ball)
-            assertTrue(y(112f, 208f, .134) > 212f)
-            assertEquals(160f, y(144f, 160f, .134), .001f)
-            assertEquals(176f, y(96f, 176f, .134), .001f)
-            assertEquals(208f, y(112f, 208f, .62), .001f)
-            assertFalse(rig.responding)
-        }
+        assertTrue(y(112f, 208f, 40f) > 212f)
+        assertEquals(160f, y(144f, 160f, 40f), .001f)
+        assertEquals(176f, y(96f, 176f, 40f), .001f)
+        assertEquals(208f, y(112f, 208f, 49f), .001f)
+        assertFalse(rig.responding)
     }
 }

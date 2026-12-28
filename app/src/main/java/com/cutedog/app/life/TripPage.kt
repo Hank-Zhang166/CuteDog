@@ -17,7 +17,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,7 +32,6 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val tripMonthDayLabel = DateTimeFormatter.ofPattern("M月d日", Locale.CHINA)
 private val tripWeekdayLabel = DateTimeFormatter.ofPattern("E", Locale.CHINA)
 internal val tripDateLabel: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy年M月d日 · E", Locale.CHINA)
 
@@ -58,19 +56,24 @@ internal fun TripPage(action: VoiceAction? = null) {
     var selectedDay by rememberSaveable { mutableStateOf<LocalDate?>(null) }
     var review by rememberSaveable { mutableStateOf(action is TripDraft) }
     var editing by rememberSaveable { mutableStateOf<TripStop?>(null) }
+    var changing by rememberSaveable { mutableStateOf<TripPlan?>(null) }
+    var creating by rememberSaveable { mutableStateOf(false) }
     var managing by rememberSaveable { mutableStateOf(false) }
     var exporting by rememberSaveable { mutableStateOf(false) }
     var stops by remember { mutableStateOf<List<TripStop>?>(null) }
+    var plans by remember { mutableStateOf(emptyList<TripPlan>()) }
     var failed by remember { mutableStateOf(false) }
     var revision by remember { mutableIntStateOf(0) }
     val colors = MaterialTheme.colorScheme
     LaunchedEffect(revision) {
         failed = false
         try {
-            stops = withContext(Dispatchers.IO) {
+            val (saved, archives) = withContext(Dispatchers.IO) {
                 if (revision == 0) store.purgeAbandonedDrafts()
-                store.list()
+                store.list() to store.plans()
             }
+            plans = archives
+            stops = saved
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true }
     }
@@ -90,20 +93,21 @@ internal fun TripPage(action: VoiceAction? = null) {
     val next = remember(rows, followNext, opened) {
         if (followNext) rows.nextScheduledStop(opened) else null
     }
-    val home = remember(action, selectedTrip, rows, opened) {
-        if (action == null && selectedTrip == null) rows.homeStop(opened) else null
-    }
-    val anchor = next ?: home ?: rows.nearestTo(requestedDay ?: (action as? TripDraft)?.date ?: today)
-    val name = selectedTrip?.takeIf { trip -> rows.any { it.trip == trip } } ?: anchor?.trip ?: "我的旅行"
+    val voiceDay = requestedDay ?: (action as? TripDraft)?.date
+    val target = selectedTrip ?: next?.trip ?: (action as? TripDraft)?.trip?.takeIf { it.isNotBlank() }
+        ?: voiceDay?.let { at -> rows.firstOrNull { it.date == at }?.trip }
+    val archive = plans.firstOrNull { it.name == target } ?: plans.nearestPlan(voiceDay ?: today)
+    val name = archive?.name ?: "我的旅行"
     val route = remember(rows, name) { rows.filter { it.trip == name } }
-    val dates = remember(route) { route.map { it.date }.distinct() }
-    val day = requestedDay ?: selectedDay?.takeIf { it in dates } ?: next?.date ?: home?.date ?: route.nearestTo(today)?.date ?: today
+    val home = remember(route, opened) { route.homeStop(opened) }
+    val day = requestedDay ?: selectedDay?.takeIf { archive != null && it in archive.start..archive.end }
+        ?: next?.date ?: if (archive == null) today else today.coerceIn(archive.start, archive.end)
     val shown = remember(route, day) { route.filter { it.date == day } }
     val otherTrips = remember(rows, day, name) {
         rows.filter { it.date == day && it.trip != name }.groupingBy { it.trip }.eachCount()
     }
     val list = rememberLazyListState()
-    val unplanned = route.isEmpty()
+    val unplanned = archive == null
     fun select(trip: String?, date: LocalDate?) {
         requestedDay = null
         followNext = false
@@ -113,100 +117,111 @@ internal fun TripPage(action: VoiceAction? = null) {
     fun add(at: LocalDate) { editing = TripStop(trip = name, date = at, place = "") }
     val highlighted = next ?: home
     LaunchedEffect(name, day, highlighted?.id) {
-        // The cover, date rail and day summary precede the first stop.
         val index = shown.indexOfFirst { it.id == highlighted?.id }
-        list.scrollToItem(if (index > 0) index + 3 else 0)
+        list.scrollToItem(if (index > 0) index + 1 else 0)
     }
 
     Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("trip_timeline"), state = list,
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 14.dp)) {
-            item("header") {
-                TripPostcard(if (unplanned) "下一站，去哪里？" else name, route, dates) {
-                    if (unplanned) add(day) else managing = true
-                }
-            }
-            if (!unplanned) item("days") {
-                DateRail((dates + day).distinct().sorted(), day, today, choose = { select(name, it) },
-                    addDay = { add(maxOf(day, dates.last()).plusDays(1)) })
-            }
-            if (shown.isEmpty()) {
-                if (requestedDay != null) item("query") {
-                    Text("${day.format(tripMonthDayLabel)}还没安排行程", style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
-                }
-                item("voice") {
-                    Row(Modifier.padding(top = 16.dp, bottom = 8.dp).fillMaxWidth().creamCard(20.dp).padding(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        SpotGlyph(SpotArt.PIN, 38.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text("也可以直接告诉糯米", style = MaterialTheme.typography.titleMedium)
-                            Text("“记个行程，明天下午两点到三点半，坐地铁去植物园。”", color = colors.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-            } else {
-                item("summary") {
-                    Row(Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(day.format(tripDateLabel), style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f))
-                        Text("共 ${shown.size} 站", color = colors.secondary, style = MaterialTheme.typography.labelLarge)
-                    }
-                    if (otherTrips.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("同日还有", style = MaterialTheme.typography.labelMedium, color = colors.secondary)
-                        otherTrips.forEach { (trip, count) ->
-                            CreamChip(false, { select(trip, day) }, { Text("$trip · $count 站") })
-                        }
-                    }
-                }
-                itemsIndexed(shown, key = { _, stop -> stop.id }) { index, stop ->
-                    TripStopCard(store, stop, index, index == shown.lastIndex, stop.id == next?.id) { editing = stop }
-                }
-            }
-            item("ideas") {
-                DraftShelf("trip", ideas.map { DraftSample(it.place, "${it.start} · ${it.transport}") },
-                    initiallyOpen = unplanned) { editing = ideas[it].asStop(name, day) }
-            }
-            item("local") {
-                Text("行程保存在本机，可按天或整趟导出长图。", color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(6.dp))
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp, top = 5.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("旅行计划", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            if (route.isNotEmpty()) TripExportButton(Modifier.widthIn(min = 96.dp)) { exporting = true }
+            TextButton(onClick = { managing = true }, modifier = Modifier.testTag("trip_switch"),
+                contentPadding = PaddingValues(horizontal = 6.dp)) {
+                Text("我的旅行")
+                MemoGlyph(MemoIcon.NEXT, 16.dp)
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-            val compact = maxWidth < 319.dp * LocalDensity.current.fontScale
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (!unplanned) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { managing = true }, contentPadding = PaddingValues(3.dp),
-                        modifier = Modifier.weight(.82f).heightIn(min = 50.dp).testTag("trip_switch")) {
-                        Text("我的旅行")
-                    }
-                    TripExportButton(Modifier.weight(1.1f)) { exporting = true }
-                    if (!compact) TripPrimary("添加一站", Modifier.weight(1.22f).testTag("trip_add"),
-                        icon = MemoIcon.ADD) { add(day) }
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val compact = maxHeight < 340.dp
+            val cover: @Composable () -> Unit = {
+                TripPostcard(archive, route.size) {
+                    if (archive == null) creating = true else changing = archive
                 }
-                if (unplanned || compact) TripPrimary(if (unplanned) "添加第一站" else "添加一站",
-                    Modifier.fillMaxWidth().testTag("trip_add"), icon = MemoIcon.ADD) { add(day) }
+            }
+            val rail: @Composable () -> Unit = {
+                if (archive != null) DateRail(archive, day, today, route) { select(name, it) }
+            }
+            Column(Modifier.fillMaxSize()) {
+                if (!compact) Column(Modifier.padding(horizontal = 16.dp)) {
+                    cover()
+                    rail()
+                }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("trip_timeline"), state = list,
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 18.dp)) {
+                    if (compact) item("header") { cover(); rail() }
+                    if (archive != null) item("summary") {
+                        Column(Modifier.fillMaxWidth().padding(bottom = 9.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(day.format(tripDateLabel), style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.weight(1f))
+                                Text(if (shown.isEmpty()) "暂无安排" else "共 ${shown.size} 站",
+                                    color = colors.secondary, style = MaterialTheme.typography.labelLarge)
+                            }
+                            if (otherTrips.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("同日还有", style = MaterialTheme.typography.labelMedium, color = colors.secondary)
+                                otherTrips.forEach { (trip, count) ->
+                                    CreamChip(false, { select(trip, day) }, { Text("$trip · $count 站") })
+                                }
+                            }
+                        }
+                    }
+                    itemsIndexed(shown, key = { _, stop -> stop.id }) { index, stop ->
+                        TripStopCard(store, stop, index, stop.id == next?.id) { editing = stop }
+                    }
+                    // This button belongs to this day's itinerary, never pinned over the final stop.
+                    item("append") {
+                        TripPrimary(if (unplanned) "新建旅行" else "添加一站",
+                            Modifier.fillMaxWidth().padding(vertical = 6.dp).heightIn(min = 57.dp)
+                                .testTag(if (unplanned) "trip_begin" else "trip_add"),
+                            icon = MemoIcon.ADD) {
+                            if (unplanned) creating = true else add(day)
+                        }
+                    }
+                    if (shown.isEmpty()) item("voice") {
+                        Row(Modifier.padding(vertical = 9.dp).fillMaxWidth().creamCard(20.dp).padding(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SpotGlyph(SpotArt.PIN, 38.dp)
+                            Column(Modifier.weight(1f)) {
+                                Text("也可以直接告诉糯米", style = MaterialTheme.typography.titleMedium)
+                                Text("“记个行程，明天下午两点到三点半，坐地铁去植物园。”", color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                    }
+                    if (!unplanned) item("ideas") {
+                        DraftShelf("trip", ideas.map { DraftSample(it.place, "${it.start} · ${it.transport}") },
+                            initiallyOpen = false) { editing = ideas[it].asStop(name, day) }
+                    }
+                }
             }
         }
     }
 
-    if (exporting && !unplanned) TripExportDialog(store, route, day) { exporting = false }
-    if (managing) TripManager(rows, name, store, close = { managing = false },
-        create = {
-            managing = false
-            editing = TripStop(trip = "", date = today, place = "")
-        }, selectTrip = { target ->
+    if (exporting && route.isNotEmpty()) TripExportDialog(store, route, day) { exporting = false }
+    if (managing) TripManager(plans, rows, name, close = { managing = false },
+        create = { managing = false; creating = true },
+        edit = { managing = false; changing = it },
+        selectTrip = { target ->
             managing = false
             select(target, null)
-            revision++
         })
+    if (creating || changing != null) {
+        val previous = changing
+        PlanEditor(previous, plans, rows.filter { it.trip == previous?.name }, store,
+            close = { creating = false; changing = null },
+            saved = { result ->
+                creating = false
+                changing = null
+                select(result?.name, result?.let { if (day in it.start..it.end) day else it.start })
+                revision++
+            })
+    }
     val proposal = if (review) (action as? TripDraft)?.asStop(name, day) else editing
     proposal?.let { stop ->
-        TripEditor(store, stop, rows.map { it.trip }.distinct(), review) { changed, result ->
+        TripEditor(store, stop, plans, review) { changed, result ->
             review = false
             editing = null
             if (changed) {
@@ -232,26 +247,25 @@ internal fun TripPrimary(
 }
 
 @Composable
-private fun TripPostcard(title: String, route: List<TripStop>, dates: List<LocalDate>, onClick: () -> Unit) {
+private fun TripPostcard(archive: TripPlan?, count: Int, onClick: () -> Unit) {
     val c = MaterialTheme.colorScheme
-    val empty = route.isEmpty()
-    Box(Modifier.fillMaxWidth().creamCard(25.dp).background(Brush.linearGradient(listOf(c.surface,
+    val title = archive?.name ?: "下一站，去哪里？"
+    Box(Modifier.fillMaxWidth().creamCard(23.dp).background(Brush.linearGradient(listOf(c.surface,
         c.primaryContainer, lerp(c.primaryContainer, Color(0xFFE6A95A), .50f))))
-        .clickable(role = Role.Button, onClickLabel = if (empty) "新建行程" else "管理旅行", onClick = onClick)) {
-        // A miniature coastal postcard. Keep the text on the cream side, not over the illustration.
-        Box(Modifier.align(Alignment.CenterEnd).width(105.dp).height(130.dp).arrive(title)) {
-            Coastline()
-        }
-        Column(Modifier.padding(start = 18.dp, top = 16.dp, end = 104.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(if (empty) "糯米的旅行手账" else "${dates.size} 天有安排  ·  ${route.size} 站",
+        .testTag("trip_period").clickable(role = Role.Button,
+            onClickLabel = if (archive == null) "新建旅行" else "编辑旅行名称和起止日期", onClick = onClick)) {
+        Box(Modifier.align(Alignment.CenterEnd).width(97.dp).height(96.dp).arrive(title)) { Coastline() }
+        Column(Modifier.padding(start = 16.dp, top = 10.dp, end = 96.dp, bottom = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(if (archive == null) "糯米的旅行手账" else "${archive.dayCount} 天  ·  $count 站",
                 color = c.secondary, style = MaterialTheme.typography.labelMedium)
             Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(when {
-                empty -> "记下时间、店名、交通和路线截图"
-                dates.size == 1 -> dates.first().format(tripDateLabel)
-                else -> "${dates.first().format(tripMonthDayLabel)} — ${dates.last().format(tripMonthDayLabel)}"
-            }, color = c.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                MemoGlyph(MemoIcon.CALENDAR, 16.dp, c.primary)
+                Text(archive?.rangeText() ?: "选择出发和返程日期", color = c.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f, fill = false))
+                MemoGlyph(MemoIcon.NEXT, 14.dp, c.primary)
+            }
         }
     }
 }
@@ -294,29 +308,38 @@ private fun Coastline() {
 
 @Composable
 private fun DateRail(
-    dates: List<LocalDate>, selected: LocalDate, today: LocalDate, choose: (LocalDate) -> Unit, addDay: () -> Unit
+    plan: TripPlan, selected: LocalDate, today: LocalDate, route: List<TripStop>, choose: (LocalDate) -> Unit
 ) {
     val c = MaterialTheme.colorScheme
     val scroll = rememberLazyListState()
-    LaunchedEffect(dates, selected) { scroll.scrollToItem((dates.indexOf(selected) - 1).coerceAtLeast(0)) }
-    LazyRow(Modifier.fillMaxWidth(), state = scroll, horizontalArrangement = Arrangement.spacedBy(9.dp),
-        contentPadding = PaddingValues(vertical = 14.dp)) {
-        items(dates, key = { it.toEpochDay() }) { date ->
+    val scheduled = remember(route) { route.mapTo(mutableSetOf()) { it.date } }
+    LaunchedEffect(plan, selected) {
+        scroll.scrollToItem((plan.dayIndex(selected) - 1).coerceAtLeast(0))
+    }
+    LazyRow(Modifier.fillMaxWidth().testTag("trip_dates"), state = scroll,
+        contentPadding = PaddingValues(vertical = 10.dp)) {
+        items(plan.dayCount, key = { plan.start.toEpochDay() + it }) { index ->
+            val date = plan.start.plusDays(index.toLong())
             val active = date == selected
+            val line = c.secondary.copy(alpha = .32f)
             val ink = if (active) c.onPrimary else c.onSurface
-            Column(Modifier.widthIn(min = 82.dp).testTag("trip_day_$date")
-                .then(if (active) Modifier.coffeeButton(18.dp) else Modifier.creamCard(18.dp))
-                .selectable(active, role = Role.Tab) { choose(date) }
-                .padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (date == today) "今天" else date.format(tripWeekdayLabel),
-                    style = MaterialTheme.typography.labelSmall, color = ink.copy(alpha = .8f))
-                Text(date.format(tripMonthDayLabel), color = ink, style = MaterialTheme.typography.titleSmall)
-            }
-        }
-        item {
-            CreamButton(onClick = addDay, modifier = Modifier.testTag("trip_next_day").heightIn(min = 56.dp)) {
-                MemoGlyph(MemoIcon.ADD, 17.dp)
-                Text("下一天")
+            Column(Modifier.widthIn(min = 67.dp).testTag("trip_day_$date")
+                .selectable(active, role = Role.Tab) { choose(date) },
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.padding(horizontal = 3.dp).then(if (active) Modifier.coffeeButton(17.dp)
+                    else Modifier.background(c.surface, RoundedCornerShape(17.dp)))
+                    .padding(horizontal = 12.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (date == today) "今天" else date.format(tripWeekdayLabel),
+                        style = MaterialTheme.typography.labelMedium, color = ink.copy(alpha = .82f))
+                    Text("${date.monthValue}/${date.dayOfMonth}", color = ink,
+                        style = MaterialTheme.typography.titleSmall)
+                }
+                Canvas(Modifier.width(67.dp).height(15.dp)) {
+                    if (index > 0) drawLine(line, Offset(0f, center.y), center, 1.5.dp.toPx())
+                    if (index < plan.dayCount - 1) drawLine(line, center, Offset(size.width, center.y), 1.5.dp.toPx())
+                    drawCircle(if (active) c.primary else if (date in scheduled) c.secondary else line,
+                        radius = (if (active) 4.5.dp else 3.dp).toPx())
+                }
             }
         }
     }
@@ -324,44 +347,48 @@ private fun DateRail(
 
 @Composable
 private fun TripStopCard(
-    store: TripStore, stop: TripStop, index: Int, last: Boolean, isNext: Boolean, open: () -> Unit
+    store: TripStore, stop: TripStop, index: Int, isNext: Boolean, open: () -> Unit
 ) {
     val c = MaterialTheme.colorScheme
-    val accent = when (index % 3) {
-        0 -> Color(0xFF9B5935)
-        1 -> Color(0xFF48786D)
-        else -> Color(0xFFA34F42)
+    val accent = when (stop.category) {
+        TripKind.VISIT -> Color(0xFF367466)
+        TripKind.FOOD -> Color(0xFFA65328)
+        TripKind.TRANSIT -> Color(0xFF476782)
+        TripKind.STAY -> Color(0xFF855582)
     }
-    Row(Modifier.fillMaxWidth().arrive(stop.id).drawBehind {
-        val x = 15.dp.toPx()
-        drawLine(c.outline.copy(alpha = .42f), Offset(x, if (index == 0) 26.dp.toPx() else 0f),
-            Offset(x, if (last) 26.dp.toPx() else size.height), 2.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 5.dp.toPx())))
-    }, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.padding(top = 11.dp).size(30.dp)
-            .background(Brush.linearGradient(listOf(lerp(accent, Color.White, .20f), accent)), CircleShape),
-            contentAlignment = Alignment.Center) {
-            Text((index+1).toString(), color = Color.White, style = MaterialTheme.typography.labelMedium)
+    val ink = if (c.surface.luminance() < .4f) lerp(accent, Color.White, .52f) else accent
+    val clock = TripStop.clockFormat
+    Row(Modifier.fillMaxWidth().arrive(stop.id).height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+        Column(Modifier.widthIn(min = 51.dp).fillMaxHeight().padding(top = 7.dp, bottom = 17.dp)
+            .testTag("trip_hours_${stop.id}"), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stop.start?.format(clock) ?: "待定", style = MaterialTheme.typography.titleSmall, color = ink)
+            Canvas(Modifier.width(14.dp).weight(1f).heightIn(min = 24.dp)) {
+                val a = Offset(center.x, 7.dp.toPx())
+                val b = Offset(center.x, size.height - 7.dp.toPx())
+                drawLine(ink.copy(alpha = .46f), a, b, strokeWidth = 1.5.dp.toPx())
+                drawCircle(ink, 3.75.dp.toPx(), a)
+                drawCircle(ink, 3.dp.toPx(), b, style = Stroke(1.5.dp.toPx()))
+            }
+            if (stop.crossesMidnight) Text("次日", style = MaterialTheme.typography.labelSmall, color = ink)
+            Text(stop.end?.format(clock) ?: "待定", style = MaterialTheme.typography.titleSmall, color = ink)
         }
         Column(Modifier.weight(1f).padding(bottom = 12.dp).creamCard(21.dp).testTag("trip_stop_${stop.id}")
-            .clickable(onClickLabel = "编辑这一站", onClick = open).padding(15.dp),
-            verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (isNext) Text("下一站 · ${stop.date.format(tripMonthDayLabel)}",
-                style = MaterialTheme.typography.labelLarge, color = c.onPrimaryContainer,
-                modifier = Modifier.background(c.primaryContainer, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 10.dp, vertical = 4.dp))
+            .clickable(onClickLabel = "编辑这一站", onClick = open).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MemoGlyph(MemoIcon.CLOCK, 16.dp, c.secondary)
-                Text(stop.timeText, style = MaterialTheme.typography.labelLarge,
+                Text(stop.category.label, color = ink, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.background(ink.copy(alpha = .11f), RoundedCornerShape(11.dp))
+                        .padding(horizontal = 9.dp, vertical = 4.dp))
+                Text(if (isNext) "下一站" else "第 ${index+1} 站", style = MaterialTheme.typography.labelMedium,
                     color = c.secondary, modifier = Modifier.weight(1f))
                 MemoGlyph(MemoIcon.NEXT, 15.dp, c.secondary)
             }
             Text(stop.place, style = MaterialTheme.typography.titleLarge)
-            if (stop.transport.isNotBlank()) {
-                Text(stop.transport, color = c.onSecondaryContainer, style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.background(c.secondaryContainer, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 10.dp, vertical = 4.dp))
-            }
+            if (stop.subplaces.isNotEmpty()) Text(stop.subplaces.joinToString("  →  "),
+                style = MaterialTheme.typography.bodyLarge, color = ink)
+            if (stop.transport.isNotBlank()) Text(stop.transport,
+                color = c.secondary, style = MaterialTheme.typography.labelLarge)
             if (stop.notes.isNotBlank()) Text(stop.notes, color = c.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
             if (stop.photos.isNotEmpty()) TripPhotos(store, stop.photos)
@@ -372,74 +399,34 @@ private fun TripStopCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TripManager(
-    rows: List<TripStop>, active: String, store: TripStore, close: () -> Unit,
-    create: () -> Unit, selectTrip: (String?) -> Unit
+    plans: List<TripPlan>, rows: List<TripStop>, active: String, close: () -> Unit,
+    create: () -> Unit, edit: (TripPlan) -> Unit, selectTrip: (String) -> Unit
 ) {
     val c = MaterialTheme.colorScheme
-    val trips = remember(rows) { rows.groupBy { it.trip }.entries.sortedByDescending { it.value.last().date } }
-    val scope = rememberCoroutineScope()
-    var manage by rememberSaveable { mutableStateOf<String?>(null) }
-    var title by rememberSaveable { mutableStateOf("") }
-    var deleting by rememberSaveable { mutableStateOf(false) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf(false) }
+    val counts = remember(rows) { rows.groupingBy { it.trip }.eachCount() }
     ModalBottomSheet(onDismissRequest = close, containerColor = c.surface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp)) {
+        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("我的旅行", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 CreamButton(onClick = create, modifier = Modifier.testTag("trip_create")) { Text("新建旅行") }
             }
             LazyColumn(Modifier.weight(1f, fill = false), contentPadding = PaddingValues(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(trips, key = { it.key }) { (name, route) ->
-                    Row(Modifier.fillMaxWidth().creamCard(18.dp).clickable { selectTrip(name) }
+                items(plans, key = { it.name }) { plan ->
+                    Row(Modifier.fillMaxWidth().creamCard(18.dp).clickable { selectTrip(plan.name) }
                         .padding(14.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (name == active) MemoGlyph(MemoIcon.TICK, 18.dp, c.primary)
+                        if (plan.name == active) MemoGlyph(MemoIcon.TICK, 18.dp, c.primary)
                         Column(Modifier.weight(1f)) {
-                            Text(name, style = MaterialTheme.typography.titleMedium)
-                            Text("${route.first().date.format(tripMonthDayLabel)}起 · ${route.size} 站",
+                            Text(plan.name, style = MaterialTheme.typography.titleMedium)
+                            Text("${plan.rangeText()} · ${counts[plan.name] ?: 0} 站",
                                 style = MaterialTheme.typography.labelMedium, color = c.secondary)
                         }
-                        TextButton(onClick = { manage = name; title = name; deleting = false; error = false }) {
-                            Text("管理")
-                        }
+                        TextButton(onClick = { edit(plan) }) { Text("编辑") }
                     }
                 }
             }
         }
-    }
-    manage?.let { original ->
-        val conflict = title.trim() != original && trips.any { it.key == title.trim() }
-        AlertDialog(onDismissRequest = { if (!busy) manage = null },
-            title = { Text(if (deleting) "删除整趟旅行？" else "管理旅行") },
-            text = {
-                Column {
-                    if (deleting) Text("「$original」里的所有行程和截图都会删除，无法撤销。")
-                    else {
-                        CreamField(title, { title = it.take(40); error = false }, enabled = !busy,
-                            singleLine = true, label = { Text("旅行名称") })
-                        if (conflict) Text("已有同名旅行", color = c.error)
-                        TextButton(onClick = { deleting = true }, enabled = !busy) { Text("删除整趟旅行", color = c.error) }
-                    }
-                    if (error) Text("未能保存更改，请稍后重试", color = c.error)
-                }
-            }, dismissButton = { TextButton(onClick = { manage = null }, enabled = !busy) { Text("取消") } },
-            confirmButton = {
-                TextButton(enabled = !busy && (deleting || (!conflict && title.isNotBlank())), onClick = {
-                    busy = true
-                    scope.launch {
-                        try {
-                            withContext(Dispatchers.IO) {
-                                if (deleting) store.deleteTrip(original) else store.renameTrip(original, title)
-                            }
-                            selectTrip(if (original != active) active else if (deleting) null else title.trim())
-                        } catch (e: CancellationException) { throw e }
-                        catch (_: Exception) { error = true }
-                        finally { busy = false }
-                    }
-                }) { Text(if (deleting) "确认删除" else "保存", color = if (deleting) c.error else c.primary) }
-            })
     }
 }

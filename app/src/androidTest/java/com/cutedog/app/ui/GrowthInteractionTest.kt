@@ -86,6 +86,9 @@ class GrowthInteractionTest {
         val message = chat.add("user", prefix + "聊天记录").also { fixtureMessageIds += it.id }
         val memoryId = chat.saveMemory(text = prefix + "长期记忆").also(fixtureMemoryIds::add)
         val expectedReminder = reminders.get(reminderId)
+        compose.onNodeWithTag("growth_reset").assertDoesNotExist()
+        compose.onNodeWithTag("life_anniversary").performScrollTo().performClick()
+        compose.onNodeWithTag("anniversary_list").performScrollToNode(hasTestTag("growth_reset"))
         compose.onNodeWithTag("growth_reset").performScrollTo().performClick()
         compose.onNodeWithText("从今天重新记录相伴时光？").assertExists()
         compose.onNodeWithTag("growth_reset_confirm").performClick()
@@ -93,6 +96,7 @@ class GrowthInteractionTest {
         assertEquals(expectedReminder, reminders.get(reminderId))
         assertTrue(chat.messages().any { it.id == message.id && it.content == message.content })
         assertTrue(chat.memories().any { it.id == memoryId && it.text == prefix + "长期记忆" })
+        compose.onNodeWithTag("life_back").performClick()
         compose.onNodeWithTag("home_pet_settings").performScrollTo().assertIsEnabled()
     }
 

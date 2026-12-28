@@ -34,19 +34,37 @@ class FrameClipPlayer(context: Context, forDocking: Boolean = false) : Closeable
     @Volatile internal var pivotFrames: List<ClipPlaybackFrame> = emptyList()
         private set
 
-    // A compact selection of the original turn. Decode off the UI thread, only
-    // for the overlay, so changing direction never mirrors a planted dog in place.
-    private fun readPivot(loader: BitmapFrameLoader, manifest: ClipManifest): List<ClipPlaybackFrame> {
-        val paths = manifest.clips["turn"]?.frames ?: return emptyList()
+    // Short launch poses, kept outside the streaming cache so even a sleeping
+    // dog can spring away on the same deadline. No heading change is necessary.
+    private fun readLaunch(loader: BitmapFrameLoader, manifest: ClipManifest): List<ClipPlaybackFrame> {
+        val samples = listOf("hop" to listOf(1, 3, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16),
+            "lie_to_stand" to listOf(7, 20, 31, 39), "stand_up" to listOf(4, 11, 18))
         return try {
-            listOf(0, 5, 9, 12, 15, 18, 21, 24, 28, 32, 35, 38, 41, 44, 47, 51, 56).map { index ->
-                if (closed || memoryPressure) return emptyList()
-                val original = loader.still(paths[index])
-                val pixels = Bitmap.createScaledBitmap(original, 288, 288, true)
-                if (pixels !== original) original.recycle()
-                ClipPlaybackFrame(pixels, "turn", index, false, null)
+            samples.flatMap { (clip, frames) ->
+                val paths = manifest.clips.getValue(clip).frames
+                frames.map { index ->
+                    if (closed || memoryPressure) return emptyList()
+                    val original = loader.still(paths[index])
+                    val pixels = Bitmap.createScaledBitmap(original, 256, 256, true)
+                    if (pixels !== original) original.recycle()
+                    ClipPlaybackFrame(pixels, clip, index, false, null)
+                }
             }
         } catch (_: Exception) { emptyList() }
+    }
+
+    // Called only behind the rim. Do not continue a long rest or a prop
+    // sequence on the next single-tap wakeup.
+    internal fun resetAtRim() {
+        director = null
+        pendingRequest = null
+        pendingHeading = null
+        headingAfterRequest = false
+        currentBitmap = null
+        performance.clear()
+        cadence.reset()
+        recent.clear()
+        authoredTravelDeltaFraction = 0.0
     }
 
     private val loaded = AtomicReference<Loaded?>()
@@ -71,7 +89,19 @@ class FrameClipPlayer(context: Context, forDocking: Boolean = false) : Closeable
     internal var naturalTiming = true
     val currentClip: String? get() = director?.clipId
     val requestedClip: String? get() = director?.requestedClip ?: pendingRequest
-    val canonicalClipId: String? get() = director?.canonicalClipId
+    val canonicalClipId: String? get() = performance.action ?: director?.canonicalClipId
+    internal val performance = PerformancePlayer()
+    internal fun requestPerformance(id: String): Boolean {
+        val control = director ?: return request(id)
+        val track = PetPerformance.create(id, control.clipId) ?: return request(id)
+        // Asset packs without the authored sources retain their own default clip.
+        if (track.samples.any { sample ->
+                control.manifest.clips[sample.source]?.frames?.getOrNull(sample.frame) == null
+            }) return request(id)
+        if (!request(track.base)) return false
+        performance.queue(track)
+        return true
+    }
     val hasReservedTravelSequence: Boolean get() = director?.hasReservedTravelSequence == true
     val canInterrupt: Boolean get() = director?.canInterrupt ?: false
     val canTravel: Boolean get() = !closed && active && snapshot.bitmap != null &&
@@ -116,7 +146,7 @@ class FrameClipPlayer(context: Context, forDocking: Boolean = false) : Closeable
                     if (closed) loaded.getAndSet(null)?.loader?.close()
                     else {
                         if (active) loader.prefetch(manifest.clips.getValue(manifest.initialClip).frames.take(8))
-                        if (forDocking) pivotFrames = readPivot(loader, manifest)
+                        if (forDocking) pivotFrames = readLaunch(loader, manifest)
                         if (closed || memoryPressure) pivotFrames = emptyList()
                     }
                 }
@@ -137,6 +167,7 @@ class FrameClipPlayer(context: Context, forDocking: Boolean = false) : Closeable
             return true
         }
         val accepted = control.request(clipId)
+        if (accepted) performance.queue(null)
         if (accepted) { authoredTravelDeltaFraction = 0.0; startupError.set(null); if (active) loaded.get()?.loader?.prefetch(control.prefetchPaths()) }
         return accepted
     }
@@ -230,6 +261,11 @@ class FrameClipPlayer(context: Context, forDocking: Boolean = false) : Closeable
             val elapsed = seconds + (deltaSeconds.takeIf { it.isFinite() && it > 0 }?.coerceAtMost(.25) ?: 0.0)
             if (elapsed >= 5.0) restoreMemoryBudget() else restoreAfterActiveSeconds = elapsed
         }
+        if (performance.busy) performance.draw(control, loader, cadence, deltaSeconds,
+            ClipPlaybackFrame(currentBitmap, control.clipId, control.frameIndex, false, null))?.let {
+            snapshot = it
+            return it
+        }
         // No frame skipping after a stalled decoder or a long background pause.
         val clip = resources.manifest.clips.getValue(control.clipId)
         val fps = clip.fps
@@ -281,6 +317,7 @@ class FrameClipPlayer(context: Context, forDocking: Boolean = false) : Closeable
         authoredTravelDeltaFraction = 0.0
         loaded.getAndSet(null)?.loader?.close()
         initWorker.shutdownNow()
+        performance.clear()
         currentBitmap = null; recent.clear(); director = null
         snapshot = ClipPlaybackFrame(null, null, 0, false, null)
     }

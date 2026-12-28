@@ -477,8 +477,9 @@ private fun ChoiceRow(
 }
 
 @Composable
-private fun ChoiceEditor(
+internal fun ChoiceEditor(
     food: Boolean, isList: Boolean, old: String?, names: List<String>,
+    beforeField: @Composable () -> Unit = {},
     onClose: () -> Unit, onSave: (String?) -> Unit,
 ) {
     val noun = if (isList) "清单" else if (food) "美食" else "物品"
@@ -503,6 +504,7 @@ private fun ChoiceEditor(
         title = { Text((if (old != null) "编辑" else if (isList) "新建" else "添加") + noun) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
+                beforeField()
                 CreamField(
                     draft, { if (it.length <= limit) draft = it }, singleLine = true, isError = duplicate,
                     modifier = Modifier.fillMaxWidth(),

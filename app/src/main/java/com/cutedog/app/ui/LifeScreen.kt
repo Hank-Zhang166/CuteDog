@@ -5,7 +5,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.*
 import com.cutedog.app.R
 import com.cutedog.app.life.*
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 
 internal enum class LifeSection(val key: String, val title: String, val tint: Color) {
@@ -96,67 +95,91 @@ internal fun HomeVoiceControls(onStatus: (String) -> Unit) {
 }
 
 @Composable
-internal fun HomeTools(pending: Int, hints: Map<LifeSection, HomeHint>, open: (LifeSection) -> Unit) {
+internal fun HomeTools(
+    hints: Map<LifeSection, HomeHint>, open: (LifeSection) -> Unit, quick: (LifeSection) -> Unit
+) {
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("home_tools")) {
-        val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
-        val columns = if (maxWidth >= 300.dp * fontScale) 3 else 2
-        val gap = 9.dp
+        val ratio = LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = when {
+            maxWidth >= 592.dp * ratio -> 3
+            maxWidth >= 278.dp && ratio <= 1.65f -> 2
+            else -> 1
+        }
+        val gap = 11.dp
         val cell = (maxWidth - gap * (columns - 1)) / columns
-        val icon = (cell * .50f).coerceIn(42.dp, 68.dp)
+        val side = (cell * .315f).coerceIn(40.dp, 72.dp)
+        val compact = cell < 178.dp * ratio
         Column(verticalArrangement = Arrangement.spacedBy(gap)) {
             for (row in LifeSection.entries.filterNot { it == LifeSection.TRIP }.chunked(columns)) {
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (entry in row) {
-                        LifeTile(entry, icon, pending, hints[entry], Modifier.weight(1f).fillMaxHeight()) { open(entry) }
+                        LifeTile(entry, side, compact, hints[entry], Modifier.weight(1f).fillMaxHeight(),
+                            { open(entry) }, { quick(entry) })
                     }
                 }
             }
-            TravelTile(hints[LifeSection.TRIP]) { open(LifeSection.TRIP) }
         }
     }
 }
 
 @Composable
-private fun LifeTile(entry: LifeSection, side: Dp, pending: Int, hint: HomeHint?, modifier: Modifier, open: () -> Unit) {
+private fun LifeTile(
+    entry: LifeSection, side: Dp, compact: Boolean, hint: HomeHint?, modifier: Modifier,
+    open: () -> Unit, quick: () -> Unit
+) {
     val c = MaterialTheme.colorScheme
     val dark = c.surface.luminance() < .35f
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed && !LocalQuietMotion.current) .954f else 1f,
+    val scale by animateFloatAsState(if (pressed && !LocalQuietMotion.current) .965f else 1f,
         spring(dampingRatio = .65f, stiffness = 720f), label = "轻按日常")
-    Column(modifier.arrive(entry, entry.ordinal * 26)
+    val action = when (entry) {
+        LifeSection.MEMO -> "记待办"
+        LifeSection.CYCLE -> "记今天"
+        LifeSection.ANNIVERSARY -> "记日子"
+        LifeSection.ITEMS -> "记位置"
+        LifeSection.CHECKLIST -> "加物品"
+        LifeSection.FOOD -> "抽一签"
+        LifeSection.TRIP -> return
+    }
+    Column(modifier.arrive(entry, entry.ordinal * 20)
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .creamCard(22.dp).testTag("life_" + entry.key)
-        .clickable(interactionSource = source, indication = LocalIndication.current, onClick = open)
+        .creamCard(23.dp)
         .drawWithCache {
-            val ink = entry.tint.copy(alpha = if (dark) .23f else .68f)
-            val wash = Brush.radialGradient(listOf(ink, Color.Transparent),
-                Offset(size.width * .83f, size.height * .24f), size.width * .95f)
-            val rim = Brush.linearGradient(listOf(Color.White.copy(alpha = if (dark) .12f else .72f),
-                Color.Transparent, entry.tint.copy(alpha = .08f)))
-            val center = Offset(size.width * .49f, side.toPx() * .55f + 10.dp.toPx())
-            val radius = side.toPx() * .51f
-            onDrawBehind {
-                drawRect(wash)
-                drawCircle(rim, radius, center)
-                drawCircle(rim, radius, center, style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-            }
-        }.padding(horizontal = 5.dp, vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            val wash = Brush.radialGradient(listOf(entry.tint.copy(alpha = if (dark) .21f else .65f), Color.Transparent),
+                Offset(size.width * .17f, size.height * .17f), size.width * .96f)
+            onDrawBehind { drawRect(wash) }
+        }) {
+        Row(Modifier.fillMaxWidth().weight(1f).testTag("life_" + entry.key)
+            .clickable(interactionSource = source, indication = LocalIndication.current,
+                onClickLabel = "打开" + entry.title, onClick = open)
+            .padding(start = if (compact) 6.dp else 10.dp, end = 7.dp, top = 10.dp, bottom = 5.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
             LifeObject(entry, side)
-            if (entry == LifeSection.MEMO && pending > 0) {
-                Box(Modifier.align(Alignment.TopEnd).padding(end = 3.dp)
-                    .background(c.primary, CircleShape).padding(horizontal = 6.dp, vertical = 2.dp)
-                    .semantics { contentDescription = "还有 $pending 件待办" }) {
-                    Text(if (pending > 99) "99+" else pending.toString(), style = MaterialTheme.typography.labelSmall, color = c.onPrimary)
-                }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(entry.title, style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                val caption = if (entry == LifeSection.ANNIVERSARY && hint?.detail != null)
+                    "${hint.label} · ${hint.detail}" else hint?.label.orEmpty()
+                Text(caption, color = if (hint?.urgent == true) c.error else c.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("hint_" + entry.key))
             }
         }
-        Text(entry.title, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 3.dp))
-        Text(hint?.label.orEmpty(), color = if (hint?.urgent == true) c.error else c.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("hint_" + entry.key).padding(top = 2.dp))
+        val draw = entry == LifeSection.FOOD
+        // A separate touch target avoids entering the full page when adding a single record.
+        Button(onClick = quick, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp)
+            .heightIn(min = 48.dp).testTag("quick_" + entry.key),
+            colors = ButtonDefaults.buttonColors(containerColor = if (draw) c.primary
+                else lerp(c.surfaceBright, entry.tint, if (dark) .14f else .42f),
+                contentColor = if (draw) c.onPrimary else c.primary),
+            shape = RoundedCornerShape(15.dp), contentPadding = PaddingValues(horizontal = 6.dp, vertical = 5.dp)) {
+            if (!draw) {
+                MemoGlyph(MemoIcon.ADD, 15.dp, c.primary)
+                Spacer(Modifier.width(4.dp))
+            }
+            Text(action, style = MaterialTheme.typography.labelLarge)
+        }
+        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -175,7 +198,7 @@ internal fun VoiceExamples(close: () -> Unit) {
     AlertDialog(onDismissRequest = close, title = { Text("试着这样说") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("按住小狗不动 0.5 秒，看到麦克风后说话，松手发送。也可直接按住麦克风。改动记录前请核对。")
+                Text("按住小狗不动 1 秒，看到麦克风后说话，松手发送。也可直接按住麦克风。改动记录前请核对。")
                 examples.forEach { (section, phrase) ->
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         LifeObject(section, 38.dp)
